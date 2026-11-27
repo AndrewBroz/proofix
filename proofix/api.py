@@ -8,7 +8,7 @@ import subprocess
 from dataclasses import dataclass, replace
 
 from adjudicate import Annotation, Change, ReviewItem, Skipped, compose, derive_changes
-from adjudicate import Cache, Edit, adjudicate, apply_edits, protected_spans, system_prompt
+from adjudicate import Cache, Edit, adjudicate, apply_edits, protected_spans, question, system_prompt
 from adjudicate.apply import to_offsets
 from adjudicate.core import Decision
 from adjudicate.llm import Endpoint
@@ -38,7 +38,8 @@ class Options:
     parallel: int = 4
     verbose: bool = False
     skip: frozenset[str] = frozenset()
-    replay_cache: bool = False
+    replay_cache: bool = False    # ask with no endpoint: matches, doubles, held typos and compounds
+                                  # go through adjudicate(), answered from the cache or left undecided
     oxford_ize: bool = False      # the style guide uses -ize: LanguageTool's Oxford rules stay on
 
 
@@ -107,11 +108,12 @@ def _overlap_reviews(before: str, applied: list[Edit], rejected: list[Edit], aft
     return out
 
 
-def _unshifted(text: str, applied: list[Edit], pos: int) -> int:
-    """Where offset `pos` of the text `applied` (edits on `text`) produced was in `text`;
-    inside a replacement, the start of the text it replaced."""
+def _unshift(spans: list[tuple[int, int, int]], pos: int) -> int:
+    """Where offset `pos` of an edited text was before the edits. Each span is an edit's
+    (start, end, replacement length), in the earlier text, in order. Inside a replacement,
+    the start of the text it replaced."""
     delta = 0
-    for s, t, n in sorted((*to_offsets(text, e), len(e.replacement)) for e in applied):
+    for s, t, n in spans:
         if pos < s + delta:
             break
         if pos < s + delta + n:
@@ -120,12 +122,18 @@ def _unshifted(text: str, applied: list[Edit], pos: int) -> int:
     return pos - delta
 
 
-def _input_line(stages: list[tuple[str, list[Edit]]], pos: int) -> int:
-    """The line of fix()'s input that offset `pos` of the text after `stages` (each a text
-    and the edits applied to it) came from: review lines are the reader's lines."""
+def _unstaged(stages: list[tuple[str, list[Edit]]], pos: int) -> int:
+    """Where offset `pos` of the text after `stages` (each a text and the edits applied
+    to it) was in the first stage's text."""
     for before, applied in reversed(stages):
-        pos = _unshifted(before, applied, pos)
-    return _line_of(stages[0][0], pos)
+        pos = _unshift(sorted((*to_offsets(before, e), len(e.replacement)) for e in applied), pos)
+    return pos
+
+
+def _input_line(stages: list[tuple[str, list[Edit]]], pos: int) -> int:
+    """The line of fix()'s input that offset `pos` of the text after `stages` came from:
+    review lines are the reader's lines."""
+    return _line_of(stages[0][0], _unstaged(stages, pos))
 
 
 def _line_start(text: str, line: int) -> int:
@@ -368,8 +376,7 @@ def fix(text: str, options: Options, endpoint: Endpoint | None, cache: Cache,
                                parallel=o.parallel, verbose=o.verbose, system=system,
                                log_name="proofix")
         for d in decisions:
-            if d.choice is not None and d.confidence < o.min_confidence:
-                d.reason, d.choice = f"low confidence ({d.confidence:.2f}): {d.reason}", None
+            d.withhold(o.min_confidence)
             if d.replacement is not None:
                 e = Edit(d.item.line, d.item.start, d.item.end, d.item.word, d.replacement, "adjudicated")
                 edits.append(e)
@@ -394,8 +401,7 @@ def fix(text: str, options: Options, endpoint: Endpoint | None, cache: Cache,
                                      log_name="proofix")
             c_edits = []
             for d in c_decisions:
-                if d.choice is not None and d.confidence < o.min_confidence:
-                    d.reason, d.choice = f"low confidence ({d.confidence:.2f}): {d.reason}", None
+                d.withhold(o.min_confidence)
                 if not d.replacement:
                     continue
                 for g in groups[d.item.id]:
@@ -456,15 +462,28 @@ def fix(text: str, options: Options, endpoint: Endpoint | None, cache: Cache,
     review_items += [ReviewItem(_input_line(stages[:1], m.start), "alert", m.message, m.rule, "proofix")
                      for m in review]
 
-    def item_line(item) -> int:          # pass 2's items are on review_text, pass 3's on after_p2
-        if id(item) in p2_items:
-            return _input_line(stages[:1], _line_start(review_text, item.line))
-        return _input_line(stages[:2], _line_start(after_p2, item.line))
+    def item_stage(item) -> tuple[list, str]:   # pass 2's items are on review_text, pass 3's on after_p2
+        return (stages[:1], review_text) if id(item) in p2_items else (stages[:2], after_p2)
 
-    review_items += [ReviewItem(item_line(d.item), "undecided",
-                                (f"repeated word '{' '.join(d.item.word.split())}': {d.reason}"
-                                 if d.item.source == "repeat" else f"'{d.item.word}': {d.reason}"),
-                                d.item.source, "proofix") for d in decisions if d.choice is None]
+    def item_line(item) -> int:
+        before, at = item_stage(item)
+        return _input_line(before, _line_start(at, item.line))
+
+    # Offsets into fix()'s input: back through the stages, then through hygiene's
+    # normalisation (CRLF and lone CR to LF, NFC), which no stage records.
+    normalised = [(c.start, c.end, len(c.after)) for c in derive_changes(original, stages[0][0])]
+
+    def input_offset(item, pos: int) -> int:
+        return _unshift(normalised, _unstaged(item_stage(item)[0], pos))
+
+    for d in decisions:
+        if d.choice is not None:
+            continue
+        s, e = to_offsets(item_stage(d.item)[1], Edit(d.item.line, d.item.start, d.item.end, "", "", ""))
+        message = (f"repeated word '{' '.join(d.item.word.split())}': {d.reason}"
+                   if d.item.source == "repeat" else f"'{d.item.word}': {d.reason}")
+        review_items.append(question(d, f"proofix|{o.target}", item_line(d.item),
+                                     input_offset(d.item, s), input_offset(d.item, e), message, "proofix"))
     for r in comma_results:
         if r.status in ("rejected", "note"):
             review_items.append(ReviewItem(_input_line(stages, r.sentence.start),
