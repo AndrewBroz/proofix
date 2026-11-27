@@ -119,6 +119,7 @@ def test_undecided_double_is_question(monkeypatch):
     assert i.key == Cache.key("proofix|us", d.item)
     assert i.suggestion is None and i.confidence is None
     assert i.check == "repeat" and i.pass_ == "proofix"
+    assert i.explain == d.item.explain and i.explain.startswith("A word appears twice")
 
 
 def test_low_confidence_pick_is_suggestion(monkeypatch):
