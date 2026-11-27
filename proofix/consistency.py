@@ -24,6 +24,8 @@ from dataclasses import dataclass
 
 from adjudicate import Item, at_sentence_start, known, known_anywhere, protected_spans, sentence_context
 
+from .commas import VARIETY
+
 _WORD = r"[A-Za-z][A-Za-z']*"
 _PAIR = re.compile(rf"(?<!['’\w])(?=({_WORD})([- ])({_WORD})\b)")   # lookahead: overlapping pairs
 _TERM2 = re.compile(rf"(?<!['’\w])(?=({_WORD} {_WORD})\b)")
@@ -61,9 +63,26 @@ CLOSING = {"us": "American usage closes established compounds: cyberattack, cybe
 STYLE_NOTE = {"ap": "AP style hyphenates less than Chicago: omit the hyphen in a compound modifier "
                     "when the meaning is clear without it ('first quarter earnings'). ",
               "chicago": "", "gpo": "", "apa": "", "oxford": "", "guardian": "", "none": ""}
-CASE_RULE = ("This document capitalises the same term inconsistently: {counts}. Choose the "
-             "document's dominant form unless this occurrence is a heading, a sentence start, "
-             "or a different sense (a proper name versus a common noun).")
+CASE_RULE = ("Choose the document's dominant form unless this occurrence is a heading, a sentence "
+             "start, or a different sense (a proper name versus a common noun).")
+
+# The person answering reads explain; the model reads it before the rule.
+# NAME: the dictionary as explain names it.
+NAME = {"us": "Merriam-Webster", "uk": "Oxford"}
+USAGE = {"us": "American usage closes most established compounds.",
+         "uk": "British usage hyphenates more compounds than American."}
+CLOSED_EXPLAIN = "In {variety}, {name} spells this '{closed}', {how}."
+MAYBE_CLOSED_EXPLAIN = "In {variety}, this may be one word: '{closed}'. {usage}"
+SPLIT_EXPLAIN = ("In {variety}, '{word}' is not one word: write '{hyph}' before a noun it describes, "
+                 "and '{open}' elsewhere.{style}")
+SHAPE_EXPLAIN = "In {variety}, write '{hyph}' before a noun it describes, and '{open}' elsewhere.{style}"
+STYLE_EXPLAIN = {"ap": " AP style leaves that hyphen out when the meaning is clear without it."}
+CASE_EXPLAIN = ("This document writes {counts}. A term keeps one capitalisation throughout, unless "
+                "one use is a heading or a proper name.")
+
+
+def _times(n: int) -> str:
+    return {1: "once", 2: "twice"}.get(n, f"{n} times")
 
 
 @dataclass
@@ -181,12 +200,13 @@ def items(text: str, variety: str = "us", style: str = "none", next_id: int = 1
     out: list[Item] = []
     groups: dict[int, list[Occurrence]] = {}
 
-    def add(o: Occurrence, options: tuple[str, ...], rule: str, source: str, group: list[Occurrence]):
+    def add(o: Occurrence, options: tuple[str, ...], rule: str, source: str, group: list[Occurrence],
+            explain: str):
         nonlocal next_id
         line, col = _line_col(text, o.start)
         out.append(Item(next_id, o.form, options + ("KEEP",), rule,
                         sentence_context(text, o.start, o.end), line, col,
-                        col + (o.end - o.start) - 1, source=source))
+                        col + (o.end - o.start) - 1, source=source, explain=explain))
         groups[next_id] = group
         next_id += 1
 
@@ -199,6 +219,7 @@ def items(text: str, variety: str = "us", style: str = "none", next_id: int = 1
             desc = "This document writes it " + ", ".join(f"'{f}' {n}×" for f, n in counts.most_common()) + ". "
         rule = RULE.format(dictionary=DICTIONARY[variety], closing=CLOSING[variety],
                            style=STYLE_NOTE.get(style, ""), counts=desc)
+        names = {"variety": VARIETY[variety], "name": NAME[variety], "style": STYLE_EXPLAIN.get(style, "")}
         if _closed_is_word(closed, parts):
             # One decision per non-closed surface form, applied to all of them.
             by_form: dict[str, list[Occurrence]] = defaultdict(list)
@@ -206,7 +227,12 @@ def items(text: str, variety: str = "us", style: str = "none", next_id: int = 1
                 if "-" in o.form or " " in o.form:
                     by_form[o.form].append(o)
             for form, group in by_form.items():
-                add(group[0], (_recase(form, closed),), rule, "compound", group)
+                # Said outright only when the variety's own dictionary has the closed form.
+                explain = (CLOSED_EXPLAIN.format(**names, closed=closed,
+                                                 how="without a hyphen" if "-" in form else "as one word")
+                           if known(closed, variety) else
+                           MAYBE_CLOSED_EXPLAIN.format(**names, closed=closed, usage=USAGE[variety]))
+                add(group[0], (_recase(form, closed),), rule, "compound", group, explain)
             continue
         if not parts:
             continue
@@ -216,19 +242,23 @@ def items(text: str, variety: str = "us", style: str = "none", next_id: int = 1
         for o in occ:
             sh = "-" if "-" in o.form else " " if " " in o.form else "closed"
             if sh == "closed":                       # a non-word like "longterm"
-                add(o, (_recase(o.form, hyph), _recase(o.form, open_)), rule, "compound", [o])
+                add(o, (_recase(o.form, hyph), _recase(o.form, open_)), rule, "compound", [o],
+                    SPLIT_EXPLAIN.format(**names, word=o.form, hyph=hyph, open=open_))
                 continue
             if shape[sh] * 2 > majority and len(shape) > 1:
                 continue                             # the majority shape is not questioned
             other = open_ if sh == "-" else hyph
-            add(o, (_recase(o.form, other),), rule, "compound", [o])
+            add(o, (_recase(o.form, other),), rule, "compound", [o],
+                SHAPE_EXPLAIN.format(**names, hyph=hyph, open=open_))
     for key, occ in case_families(text, spans).items():
         counts = Counter(o.form for o in occ)
         ranked = [f for f, _ in counts.most_common()]
         majority = counts[ranked[0]]
-        desc = ", ".join(f"'{f}' {n}×" for f, n in counts.most_common())
+        forms = [f"'{f}' {_times(n)}" for f, n in counts.most_common()]
+        desc = ", ".join(forms[:-1]) + " and " + forms[-1]
+        explain = CASE_EXPLAIN.format(counts=desc)
         for o in occ:
             if counts[o.form] * 2 > majority:
                 continue
-            add(o, tuple(f for f in ranked if f != o.form), CASE_RULE.format(counts=desc), "consistency", [o])
+            add(o, tuple(f for f in ranked if f != o.form), CASE_RULE, "consistency", [o], explain)
     return out, groups

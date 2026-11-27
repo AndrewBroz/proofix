@@ -11,7 +11,7 @@ from adjudicate.apply import to_offsets
 
 from . import basics
 
-from .basics import CLOSED_DOUBLES, DOUBLE_RULE, Double, double_edit, doubled_words
+from .basics import CLOSED_DOUBLES, DOUBLE_EXPLAIN, DOUBLE_RULE, Double, double_edit, doubled_words
 from .lt import Match
 
 # LanguageTool rules whose replacement may be applied outright, each only where the
@@ -63,6 +63,36 @@ VARIETY_DISABLED: dict[str, frozenset[str]] = {
 SPELLING_RULE = ("Choose the correctly spelled word only if the marked text is an ordinary word "
                  "misspelled. KEEP if it is a name, an acronym, a product, jargon, a code "
                  "identifier, a foreign word, or a deliberate spelling.")
+GRAMMAR_RULE = ("LanguageTool rule {rule}. Choose the option that makes the sentence correct; KEEP if "
+                "the original is acceptable or the suggestion changes the meaning.")
+# The variety each spelling rule checks, named by the suffix of its id.
+SPELLING_VARIETY = {"US": "American English", "GB": "British English", "AU": "Australian English",
+                    "CA": "Canadian English", "NZ": "New Zealand English", "ZA": "South African English"}
+
+_DID_YOU_MEAN = re.compile(r"Did you mean\b(.*?)\?\s*")
+_SENTENCE_END = re.compile(r"(?<=[.?!])\s+(?=[A-Z'(])")
+
+
+def spelling_explain(word: str, rule: str) -> str:
+    """LanguageTool's spelling message ("Possible spelling mistake found.") says nothing
+    the person answering can use. This names the dictionary's variety instead."""
+    variety = SPELLING_VARIETY[rule.rsplit("_", 1)[-1]]
+    return f"'{word}' isn't in the {variety} dictionary. LanguageTool suggests the spellings shown."
+
+
+def lt_explain(message: str) -> str:
+    """LanguageTool's message, cleaned for the person answering. "Did you mean X?" goes,
+    since the options show X; a message that is only that question becomes "LanguageTool
+    suggests X." Quotes become single quotes. At most two sentences are kept."""
+    msg = re.sub(r'["\u201c\u201d]', "'", " ".join(message.split()))
+    rest = _DID_YOU_MEAN.sub("", msg).strip()
+    if not rest:
+        m = _DID_YOU_MEAN.search(msg)
+        rest = f"LanguageTool suggests{m.group(1)}." if m else msg or "LanguageTool flags this wording."
+    if rest.startswith("(") and rest.endswith(")"):
+        rest = rest[1:-1]
+    rest = " ".join(_SENTENCE_END.split(rest)[:2])
+    return rest if rest[-1:] in ".?!" else rest + "."
 
 
 @dataclass
@@ -170,7 +200,8 @@ def double_item(text: str, d: Double, item_id: int) -> Item:
     word = text[s:d.end]
     line, col = _line_col(text, s)
     return Item(item_id, word, (text[s:d.start], "KEEP"), DOUBLE_RULE,
-                sentence_context(text, s, d.end), line, col, col + len(word) - 1, source="repeat")
+                sentence_context(text, s, d.end), line, col, col + len(word) - 1, source="repeat",
+                explain=DOUBLE_EXPLAIN)
 
 
 def double_message(text: str, d: Double) -> str:
@@ -259,13 +290,13 @@ def partition(text: str, matches: list[Match], accept: set[str] | None = None,
                 start, end, reps = _readable(text, start, end, reps)
             word = text[start:end]
             options = tuple(dict.fromkeys(r for r in reps if r != word)) + ("KEEP",)
-            rule = SPELLING_RULE if m.rule in SPELLING else (
-                f"LanguageTool ({m.rule}): {m.message} Choose the option that makes the sentence "
-                "correct; KEEP if the original is acceptable or the suggestion changes the meaning.")
+            if m.rule in SPELLING:
+                rule, explain, source = SPELLING_RULE, spelling_explain(original, m.rule), "spelling"
+            else:
+                rule, explain, source = GRAMMAR_RULE.format(rule=m.rule), lt_explain(m.message), "grammar"
             line, col = _line_col(text, start)
             items.append(Item(next_id, word, options, rule, sentence_context(text, start, end),
-                              line, col, col + (end - start) - 1,
-                              source="spelling" if m.rule in SPELLING else "grammar"))
+                              line, col, col + (end - start) - 1, source=source, explain=explain))
             rules[next_id] = m.rule
             next_id += 1
             continue
@@ -374,5 +405,6 @@ def typos_item(text: str, m: Match, item_id: int) -> Item:
     line, col = _line_col(text, m.start)
     word = text[m.start:m.end]
     options = tuple(dict.fromkeys(c for c in m.replacements[:4] if c != word)) + ("KEEP",)
+    explain = f"'{word}' is a common misspelling of " + " or ".join(f"'{o}'" for o in options[:-1]) + "."
     return Item(item_id, word, options, SPELLING_RULE, sentence_context(text, m.start, m.end),
-                line, col, col + len(word) - 1, source="spelling")
+                line, col, col + len(word) - 1, source="spelling", explain=explain)

@@ -20,9 +20,9 @@ _WORD = r"[^\W\d_]+(?:['\u2019][^\W\d_]+)*"
 _DOUBLE = re.compile(rf"(?<![\w'\u2019-])({_WORD})([ \t]+|\n(?![ \t]*(?:[-*+>#|]|\d+[.)])))(\1)(?![\w'\u2019-])",
                      re.I)
 
-DOUBLE_RULE = ("A word is repeated. Choose the single word if the repeat is a typo. KEEP if it is "
-               "grammatical or deliberate — repeats like 'that that', 'had had', 'is is' and "
-               "emphatic doubles like 'very very' are often correct.")
+DOUBLE_EXPLAIN = ("A word appears twice in a row. That is usually a typo ('the the'), but some "
+                  "repeats are correct English: 'that that', 'had had', or an emphatic 'very very'.")
+DOUBLE_RULE = "Choose the single word if the repeat is a typo. KEEP if it is grammatical or deliberate."
 
 
 @dataclass(frozen=True)
