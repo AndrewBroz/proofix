@@ -195,3 +195,20 @@ def test_replay_cache_asks_about_lt_matches_without_endpoint():
     assert text[i.start:i.end] == "lettr"
     assert len(i.options) >= 2 and "KEEP" not in i.options
     assert i.key
+
+
+def test_offsets_end_before_removed_text(monkeypatch):
+    # pass 1 or hygiene removes text right after the item: the end stays at the item's end
+    monkeypatch.setenv("PATH", "/nonexistent")
+    for text in ("I saw saw\u200b next.\n", "I saw saw .\n", "I saw saw\r\nnext.\r\n"):
+        r = ask(text)
+        [i] = undecided(r)
+        assert text[i.start:i.end] == "saw saw", text
+
+
+def test_offsets_crlf_one_word_line(monkeypatch):
+    # each line ending is mapped on its own, not as one change spanning the line
+    monkeypatch.setenv("PATH", "/nonexistent")
+    text = "First.\r\ne-mail\r\nand the email.\r\n"
+    [i] = undecided(ask(text))
+    assert text[i.start:i.end] == "e-mail"
