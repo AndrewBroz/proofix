@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from adjudicate import FENCE, FRONT_MATTER, Edit, Endpoint, LLMError, protected_spans, strip_thinking
+from adjudicate import FENCE, FRONT_MATTER, Cache, Edit, Endpoint, LLMError, protected_spans, strip_thinking
 
 VARIETY = {"us": "American English", "uk": "British English"}
 
@@ -201,23 +201,13 @@ def comma_edits(text: str, s: Sentence, new: str) -> list[Edit]:
     return edits
 
 
-class CommaCache:
-    def __init__(self, path: Path | None):
-        self.path, self.data = path, {}
-        if path and path.exists():
-            try:
-                self.data = json.loads(path.read_text())
-            except json.JSONDecodeError:
-                self.data = {}
+class CommaCache(Cache):
+    """Corrected sentences, keyed by sentence. Loading and the merging,
+    locked save come from adjudicate's Cache."""
 
     @staticmethod
     def key(scope: str, sentence: str) -> str:
         return hashlib.sha256(f"commas|{scope}|{sentence.strip()}".encode()).hexdigest()[:24]
-
-    def save(self):
-        if self.path:
-            self.path.parent.mkdir(parents=True, exist_ok=True)
-            self.path.write_text(json.dumps(self.data, indent=1, ensure_ascii=False))
 
 
 def _ask(ep: Endpoint, system: str, batch: list[Sentence]) -> dict[int, dict] | None:
