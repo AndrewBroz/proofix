@@ -42,11 +42,11 @@ Five tiers, each bounded so every change is one logged, reasoned edit:
    deletions of commas are accepted; anything else the model returns is
    rejected and reported.
 
-Capital letters (on by default; --no-capitals turns them off): a lower-case
-sentence start is capitalized when it surely starts a sentence, and a proper
-noun LanguageTool flags ("paris") when the lower-case form is in no
-dictionary. Unsure cases ("npm", a heading, "bill") go to the model with
-KEEP, or are listed for review.
+Capital letters (on by default; --no-capitals turns them off): a clear
+sentence start is capitalized, and so is a proper noun whose lower-case form
+is in no dictionary ("paris"). Ambiguous cases ("npm" at a sentence start, a
+word after "etc.", a name that is also a common word such as "bill" or
+"john") go to the model with KEEP, or are listed for review.
 
 Without a model, tiers 0 and 1 still apply; tier 2's fixes are listed for
 review, tier 3 is skipped and sentences are not checked for commas.

@@ -349,10 +349,14 @@ def fix(text: str, options: Options, endpoint: Endpoint | None, cache: Cache,
         taken = ({(e.line, e.start) for e in edits} | {(i.line, i.start) for i in part.items}
                  | {_line_col(text, m.start) for m in review})
         next_id = max((i.id for i in part.items), default=0) + 1
-        for st in capitals.sentence_starts(text, protected_spans(text), accept):
+        spans = protected_spans(text)
+        found = capitals.sentence_starts(text, spans, accept)
+        found += capitals.name_candidates(text, spans, accept)
+        for st in found:
             line, col = _line_col(text, st.pos)
             if (line, col) in taken:
                 continue
+            taken.add((line, col))
             if st.sure:
                 edits.append(Edit(line, col, col + len(st.word) - 1, st.word, st.capitalized, "capitals"))
             elif asking:
@@ -360,8 +364,9 @@ def fix(text: str, options: Options, endpoint: Endpoint | None, cache: Cache,
                 item_rules[next_id] = "SENTENCE_START"
                 next_id += 1
             else:
+                kind = "be a name" if st.name else "start a sentence"
                 review.append(Match(st.pos, st.end, "capitals", "",
-                                    f"'{st.word}' may start a sentence ({st.why}): '{st.capitalized}'?", ""))
+                                    f"'{st.word}' may {kind} ({st.why}): '{st.capitalized}'?", ""))
     if not lt_pass2 and p1_rejected_repeats:
         # A pass-1 repeat edit that lost to an overlapping edit, with no pass 2 to catch it
         # and basics not routing it either: a person decides, nothing is dropped silently.

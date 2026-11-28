@@ -28,35 +28,35 @@ are never touched; link text is prose and is checked.
 
 ## Capital letters
 
-On by default; `--no-capitals` turns it off. Two checks, both part of tiers 1 and 2:
+On by default; `--no-capitals` turns it off. Clear cases are fixed outright.
+Ambiguous ones go to the model, with KEEP. You see a question only when there
+is no model, or the model isn't confident, as with every adjudicated item.
 
-- **Sentence starts.** proofix's own check walks the Markdown blocks.
-  LanguageTool's rule reads Markdown as plain text, so it stays off. A
-  lower-case word is capitalized outright when it opens a paragraph or a
-  quote, or follows `.`, `?` or `!` after an ordinary dictionary word, and
-  is itself a dictionary word ("the meeting ran late. we left" -> "The
-  meeting ran late. We left"). The model decides, with KEEP, or the word is
-  listed for review: a heading's first word (lower-case headings may be
-  deliberate), a list item or footnote that ends like a sentence, a period
-  after a number or a name, a sentence inside quotes, and a word the
-  dictionaries don't know ("npm", a username). Left alone: code, front
-  matter, links and link text, URLs, wikilinks, embeds, tags, table rows,
-  HTML, list items that don't end like a sentence, words that already have
-  a capital (iPhone, eBay), file names ("config.yaml"), Dataview fields
-  ("status::") and words after an abbreviation ("Dr.", "e.g.", "etc.",
-  "U.S."), an initial or an ellipsis. Words on your accept list are never
-  touched.
-- **Proper nouns and adjectives.** A word LanguageTool flags as a spelling
-  mistake is capitalized outright only when its first suggestion is the same
-  word with a capital first letter, and the lower-case form is in neither the
-  American nor the British dictionary ("paris", "june", "shakespearean",
-  "atlantic"). A word that is also a common word is in a dictionary in lower
-  case (bill, mark, may, john, "to french"), so it stays a question for the
-  model or for review. So does an acronym ("url" -> "URL"), part of a
-  multi-word name ("hong kong", one question), and a word joined to a file
-  name, path or handle ("paris.md", "@paris"). A lone lower-case "i" becomes
-  "I". A name that is also a common word and that LanguageTool doesn't flag
-  ("john") is left as written.
+| case | example | what happens |
+|---|---|---|
+| sentence start: opens a paragraph, quote or heading, opens a list item or footnote that ends like a sentence, or follows `.` `?` `!` after a word, a number or a name | "the meeting ran late. we left", "# introduction", "at 5. then" | capitalized outright, when the word is in the dictionary |
+| proper noun whose lower-case form is in neither the American nor the British dictionary, flagged by LanguageTool | "paris", "june", "shakespearean", "url", "iphone" | capitalized outright ("URL", "iPhone") |
+| multi-word name whose recased words are all like that | "hong kong" | capitalized outright, as one change |
+| a lone "i" | "i think" | "I", outright |
+| sentence start whose word no dictionary knows | "npm installs it", a username | the model decides: lower case may be deliberate |
+| after an abbreviation that may end a sentence, an initial, or an unknown lower-case word | "etc. the", "U.S. officials", "J. doe", "via npm. then" | the model decides |
+| a word LanguageTool flags with the capitalized form first, where the lower-case form is also a word | "york" (a British word in lower case) | the model decides: a name or an ordinary word |
+| proper adjective LanguageTool flags by rule | "french" | the model decides ("to french" is a verb) |
+| multi-word name with a common word | "new york" | the model decides |
+| lower-case name LanguageTool doesn't flag, where the context points to a name | "Dr. smith"; "I met John ... john left"; "Mary and john" | the model decides |
+| a list item that doesn't end like a sentence, a table cell | "- milk" | left alone: a style choice |
+| after a title, a Latin tag, a unit or an ellipsis | "e.g. the", "3 p.m. today", "wait... then" | left alone as a sentence start |
+| code, front matter, links and link text, URLs, wikilinks, embeds, tags, HTML, words with a capital already (iPhone), file names ("config.yaml"), Dataview fields ("status::"), accept-list words | | never touched |
+
+**Finding names LanguageTool misses.** A lower-case word is a name candidate
+when it follows a title ("Dr.", "Mr.", "Prof."), or when it has a capitalized
+dictionary entry of its own (john, bill, mark, rose, apple, google) and either
+the document writes it capitalized in running text, after a word or a comma,
+or it is joined by "and" to a name. Plain adjacency ("a small Python script")
+and capitals at a sentence start ("Two passes") are no evidence. Candidates
+join the other questions in proofix's model requests, which carry 20 items
+each, so they rarely add a request. On this project's four READMEs (about
+7,700 words) the finder raises two candidates.
 
 Variety spellings ("programme", "analysed") are left to stylefix. Serial
 commas are left to stylefix's style guide. Compound spelling follows the

@@ -5,7 +5,7 @@ import pytest
 
 from adjudicate import protected_spans
 
-from proofix.capitals import proper_case, sentence_starts
+from proofix.capitals import name_candidates, proper_case, sentence_starts
 from proofix.lt import Match
 from proofix.tiers import partition
 
@@ -23,19 +23,23 @@ def starts(text, accept=frozenset()):
     ("A line\n\n> the quote opens.", {("the", True)}),
     ("It ended.\nthe next line follows.", {("the", True)}),
     ("**Bold start.** then more.", {("then", True)}),
+    ("# introduction", {("introduction", True)}),
+    ("- the item is a sentence.", {("the", True)}),
+    ("[^1]: the footnote text.", {("the", True)}),
+    ("She left at 5. then he came. It rose by 3.5. then fell.", {("then", True)}),
+    ('He said "yes. maybe." Done.', {("maybe", True)}),               # a sentence inside quotes
+    ("We met Brož. after that we left.", {("after", True)}),         # a name ends the sentence
 ])
 def test_sure_starts(text, expected):
     assert starts(text) == expected
 
 
 @pytest.mark.parametrize("text, expected", [
-    ("# introduction", {("introduction", False)}),                      # headings may be lower case by choice
-    ("- the item is a sentence.", {("the", False)}),
-    ("[^1]: the footnote text.", {("the", False)}),
-    ("She left at 5. then he came.", {("then", False)}),
-    ('He said "yes. maybe." Done.', {("maybe", False)}),                 # a sentence inside quotes
     ("Read the details. npm installs it.", {("npm", False)}),            # not a dictionary word
-    ("We met Brož. after that we left.", {("after", False)}),            # a name may not end a sentence
+    ("Run the tool via npm. then it works.", {("then", False)}),         # "npm." may be an abbreviation
+    ("We sell apples, pears, etc. the rest is fruit.", {("the", False)}),  # "etc." may end a sentence
+    ("We met U.S. officials. Then they left.", {("officials", False)}),
+    ("Ask J. doe about it.", {("doe", False)}),
 ])
 def test_unsure_starts(text, expected):
     assert starts(text) == expected
@@ -55,8 +59,8 @@ def test_unsure_starts(text, expected):
     "<div>html block. here</div>",
     "iPhone sales rose. eBay fell.",
     "See the file. config.yaml holds it.",
-    "Ask Dr. smith or Mr. jones, e.g. bob, etc. and so on.",
-    "We met U.S. officials. Then J. doe came at 3 p.m. today.",
+    "Ask Dr. smith or Mr. jones, e.g. bob, cf. that.",       # titles: name_candidates' job
+    "We met at 3 p.m. today and saw fig. two.",
     "It was... then it went.",
     "status:: done",
     "Term\n: definition here.",
@@ -88,7 +92,8 @@ def test_capitalized_keeps_the_rest_of_the_word():
     ("may", "May", False),
     ("john", "John", False),
     ("french", "French", False),      # "to french" is in the American dictionary
-    ("url", "URL", False),            # an acronym, not a capital letter: a question
+    ("url", "URL", True),             # only the capitalized form is a word
+    ("iphone", "iPhone", True),
     ("paris", "parish", False),       # not a change of case
 ])
 def test_proper_case(word, replacement, ok):
@@ -124,14 +129,54 @@ def test_partition_leaves_proper_nouns_to_questions_without_capitals():
     assert part.edits == [] and [it.word for it in part.items] == ["paris"]
 
 
-def test_partition_routes_a_word_of_a_multi_word_name():
+def test_partition_applies_a_multi_word_name_once():
     text = "We flew to hong kong."
     i = text.index("hong kong")
     ms = [Match(i, i + 9, "EN_SPECIFIC_CASE", "", "", "", ["Hong Kong"]),
-          _spell(text, "kong", ["Kong", "long"])]
+          _spell(text, "kong", ["Kong", "long"]), _spell(text, "hong", ["Hong", "long"])]
     part = partition(text, ms)
-    assert part.edits == []                     # not "hong Kong": the phrase is one question
-    assert {it.word for it in part.items} == {"hong kong", "kong"}
+    assert [(e.original, e.replacement) for e in part.edits] == [("hong kong", "Hong Kong")]
+    assert part.items == []                     # its words are settled by the phrase
+
+
+def test_partition_asks_about_a_multi_word_name_with_a_common_word():
+    text = "We flew to new york."
+    i = text.index("new york")
+    ms = [Match(i, i + 8, "EN_SPECIFIC_CASE", "", "", "", ["New York"]),
+          _spell(text, "york", ["York", "work"])]
+    part = partition(text, ms)
+    assert part.edits == []                     # "york" is a British word in lower case
+    assert {it.word for it in part.items} == {"new york", "york"}
+
+
+def test_case_only_spelling_items_ask_about_a_name():
+    text = "I saw bill there."
+    (it,) = partition(text, [_spell(text, "bill", ["Bill", "ball"])]).items
+    assert it.source == "capitals" and "name" in it.rule and it.options[0] == "Bill"
+
+
+@pytest.mark.parametrize("text, expected", [
+    ("We met Dr. smith and Mary and john.", {"smith", "john"}),
+    ("Mary and john left. The bill was paid.", {"john"}),
+    ("I met John. Later john left with mark.", {"john"}),
+    ("We used Google. I google things.", {"google"}),
+])
+def test_name_candidates(text, expected):
+    assert {s.word for s in name_candidates(text, protected_spans(text))} == expected
+
+
+@pytest.mark.parametrize("text", [
+    "I may go. Will you? The bill came.",
+    "# Rose Garden\n\nThe rose is red.",              # title case in a heading is no evidence
+    "See @john and john_doe. Then John left.",
+    "Apple and pear.",
+    "John came. Later john left.",                     # a capital at a sentence start shows nothing
+    "A small Python script. Two or more British people.",
+    "Pick Other. On other systems, try again.",        # "other" has no capitalized entry
+    "Mary saw `john` and [john](x) yesterday.",
+])
+def test_no_name_candidates(text):
+    assert name_candidates(text, protected_spans(text)) == []
 
 
 @pytest.mark.parametrize("text", ["(i) first", "i.e. this", "see item i)"])
@@ -147,7 +192,8 @@ from adjudicate import Cache, apply_changes  # noqa: E402
 from proofix import api  # noqa: E402
 from proofix.commas import CommaCache  # noqa: E402
 
-NOTE = "# notes\n\nthe meeting ran late. we left.\n\n- milk\n- eggs\n\nRun it. npm installs it.\n"
+NOTE = ("# notes\n\nthe meeting ran late. we left.\n\n- milk\n- eggs\n\nRun it. npm installs it.\n"
+        "\nI met John. Later john left.\n")
 
 
 def _fix(text, **kw):
@@ -157,17 +203,18 @@ def _fix(text, **kw):
 def test_fix_capitalizes_sentence_starts(monkeypatch):
     monkeypatch.setenv("PATH", "/nonexistent")
     r = _fix(NOTE)
-    assert r.text == NOTE.replace("the meeting", "The meeting").replace("we left", "We left")
+    assert r.text == (NOTE.replace("the meeting", "The meeting").replace("we left", "We left")
+                      .replace("# notes", "# Notes"))
     assert apply_changes(NOTE, r.changes) == r.text
     assert {c.check for c in r.changes} == {"capitals"}
-    assert sorted(m.message.split("'")[1] for m in r.lt_review) == ["notes", "npm"]
+    assert sorted(m.message.split("'")[1] for m in r.lt_review) == ["john", "npm"]
 
 
 def test_fix_asks_about_unsure_starts(monkeypatch):
     monkeypatch.setenv("PATH", "/nonexistent")
     r = _fix(NOTE, replay_cache=True)
     asked = {(q.check, q.options) for q in r.review if q.options}
-    assert asked == {("capitals", ("Notes",)), ("capitals", ("Npm",))}
+    assert asked == {("capitals", ("Npm",)), ("capitals", ("John",))}
 
 
 def test_fix_skip_capitals(monkeypatch):
