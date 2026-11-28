@@ -13,7 +13,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from adjudicate import FENCE, FRONT_MATTER, Cache, Edit, Endpoint, LLMError, protected_spans, strip_thinking
+from adjudicate import (FENCE, FRONT_MATTER, Cache, Edit, Endpoint, Item, LLMError, protected_spans,
+                        sentence_context, strip_thinking)
+from adjudicate.apply import to_offsets
 
 VARIETY = {"us": "American English", "uk": "British English"}
 
@@ -24,7 +26,7 @@ Never change, add, or remove any other character, including other punctuation an
 Never add or remove a serial (Oxford) comma before the last item of a list; that is a style choice made elsewhere.
 Do not "fix" a comma splice by changing punctuation; instead list it under "notes".
 Return ONLY the sentences you changed. Respond with JSON only:
-{{"changed": [{{"id": 1, "text": "<corrected sentence>", "confidence": 0.0, "reason": "<under 12 words>"}}],
+{{"changed": [{answer}],
  "notes": [{{"id": 2, "reason": "<e.g. comma splice; needs a semicolon or period>"}}]}}"""
 
 OPTIONAL = {
@@ -32,7 +34,26 @@ OPTIONAL = {
              "a short final clause), leave the sentence unchanged.",
     "add": "Where a comma is optional by convention, add it: this style guide prefers commas "
            "after introductory phrases and before coordinating conjunctions joining clauses.",
+    "label": "Label each comma change required or optional. A change is required when the grammar "
+             "needs it, such as a comma after a long introductory clause or around a non-restrictive "
+             "clause. A change is optional when it follows a convention, such as a comma after a short "
+             "introductory phrase or before a short final clause. For each sentence you change, give "
+             "two versions: \"required\" makes only the required changes, and \"preferred\" makes "
+             "those and the optional changes you recommend. With no required change, \"required\" is "
+             "the sentence as written.",
 }
+
+# One changed sentence in the reply. In label mode it carries both versions.
+ANSWER = {
+    "text": '{"id": 1, "text": "<corrected sentence>", "confidence": 0.0, "reason": "<under 12 words>"}',
+    "label": '{"id": 1, "required": "<sentence with the required changes>", '
+             '"preferred": "<sentence with the required and optional changes>", '
+             '"confidence": 0.0, "reason": "<under 12 words>"}',
+}
+
+# What an offered comma question says to the person answering.
+COMMA_ADD = "A comma here is optional by convention. The sentence reads correctly with or without it."
+COMMA_REMOVE = "The model would remove this comma, which you wrote. It stays unless you remove it."
 
 _SENT_END = re.compile(r"(?<=[.!?])[\"”’)]*\s+(?=[A-Z“\"(])")
 _MD_LINE = re.compile(r"^(\s*(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s?|\|))")
@@ -89,6 +110,7 @@ class CommaResult:
     confidence: float
     reason: str
     status: str                 # unchanged | edit | rejected | low | note | error
+    preferred: str | None = None  # label mode: new_text plus the optional changes
 
 
 def _paragraphs(text: str):
@@ -245,19 +267,23 @@ def correct_commas(text: str, target: str, ep: Endpoint | None, cache: CommaCach
     if max_sentences is not None:
         sents = sents[:max_sentences]
     scope = f"{target}|{optional}"
+    label = optional == "label"
     results: dict[int, CommaResult] = {}
     todo: list[tuple[int, Sentence]] = []
     for i, s in enumerate(sents):
         hit = cache.data.get(CommaCache.key(scope, s.text))
         if hit is not None:
             new = hit.get("text")
-            results[i] = CommaResult(s, new if new and new != s.text else None,
+            preferred = (hit.get("preferred") or new) if label else None
+            changed = any(t and t != s.text for t in (new, preferred))
+            results[i] = CommaResult(s, new if changed else None,
                                      float(hit.get("confidence", 1.0)), hit.get("reason", "") + " (cached)",
-                                     "edit" if new and new != s.text else "unchanged")
+                                     "edit" if changed else "unchanged", preferred if changed else None)
         else:
             todo.append((i, s))
     if todo and ep is not None:
-        system = SYSTEM.format(variety=VARIETY[target], optional=OPTIONAL[optional])
+        system = SYSTEM.format(variety=VARIETY[target], optional=OPTIONAL[optional],
+                               answer=ANSWER["label" if label else "text"])
         batches = [todo[k:k + batch_size] for k in range(0, len(todo), batch_size)]
         if verbose:
             print(f"proofix: checking commas in {len(todo)} sentence(s), {len(batches)} batch(es)",
@@ -284,32 +310,63 @@ def correct_commas(text: str, target: str, ep: Endpoint | None, cache: CommaCach
                     if "note" in a:
                         results[i] = CommaResult(s, None, 0.0, a["note"], "note")
                         continue
-                    if not isinstance(a.get("text"), str):
+                    new = a.get("required" if label else "text")
+                    preferred = a.get("preferred", new) if label else None
+                    if not isinstance(new, str) or (label and not isinstance(preferred, str)):
                         results[i] = CommaResult(s, None, 0.0, "malformed answer", "error")
                         continue
-                    new = a["text"].strip()
+                    new = new.strip()
+                    preferred = preferred.strip() if label else None
                     try:
                         conf = float(a.get("confidence", 0))
                     except (TypeError, ValueError):
                         conf = 0.0
                     reason = str(a.get("reason", ""))[:160]
-                    if new == s.text:
+                    if new == s.text and preferred in (None, s.text):
                         results[i] = CommaResult(s, None, conf, reason, "unchanged")
                         cache.data[CommaCache.key(scope, s.text)] = {"text": s.text, "confidence": conf, "reason": reason}
-                    elif not only_commas(s.text, new):
-                        results[i] = CommaResult(s, new, conf, reason, "rejected")
+                    elif not only_commas(s.text, new) or (label and not only_commas(s.text, preferred)):
+                        results[i] = CommaResult(s, new, conf, reason, "rejected", preferred)
                     elif conf < min_confidence:
-                        results[i] = CommaResult(s, new, conf, reason, "low")
+                        results[i] = CommaResult(s, new, conf, reason, "low", preferred)
                     else:
-                        results[i] = CommaResult(s, new, conf, reason, "edit")
-                        cache.data[CommaCache.key(scope, s.text)] = {"text": new, "confidence": conf, "reason": reason}
+                        results[i] = CommaResult(s, new, conf, reason, "edit", preferred)
+                        entry = {"text": new, "confidence": conf, "reason": reason}
+                        if label:
+                            entry["preferred"] = preferred
+                        cache.data[CommaCache.key(scope, s.text)] = entry
         cache.save()
     elif todo:
         for i, s in todo:
             results[i] = CommaResult(s, None, 0.0, "no model configured", "error")
     ordered = [results[i] for i in range(len(sents)) if i in results]
-    edits = []
-    for r in ordered:
-        if r.status == "edit" and r.new_text:
-            edits.extend(comma_edits(text, r.sentence, r.new_text))
+    edits = [e for r in ordered for e in split_edits(text, r)[0]]
     return edits, ordered
+
+
+def split_edits(text: str, r: CommaResult) -> tuple[list[Edit], list[Edit]]:
+    """The edits of a result: (applied, offered). Outside label mode every edit is
+    applied. In label mode a required insertion is applied. A required removal of a
+    comma the author wrote is offered, and so is every optional edit."""
+    if r.status != "edit" or not r.new_text:
+        return [], []
+    required = comma_edits(text, r.sentence, r.new_text)
+    if r.preferred is None:
+        return required, []
+    optional = [e for e in comma_edits(text, r.sentence, r.preferred) if e not in required]
+    return [e for e in required if not e.original], [e for e in required if e.original] + optional
+
+
+def offer_item(text: str, e: Edit, item_id: int) -> Item | None:
+    """The question for an offered comma edit: the word before the comma, with the comma
+    as written, and the edited form as its option. None when no word precedes it."""
+    s, t = to_offsets(text, e)
+    line_start = text.rfind("\n", 0, s) + 1
+    lead = re.search(r"\S*$", text[line_start:s]).group(0)
+    if not lead:
+        return None
+    start = s - len(lead)
+    word, option = text[start:t], lead + e.replacement
+    col = start - line_start + 1
+    return Item(item_id, word, (option, "KEEP"), "", sentence_context(text, start, t), e.line, col,
+                col + len(word) - 1, source="commas", explain=COMMA_REMOVE if e.original else COMMA_ADD)

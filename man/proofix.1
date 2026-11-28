@@ -1,4 +1,4 @@
-.TH PROOFIX 1 "November 2026" "proofix 0.9.0" "User Commands"
+.TH PROOFIX 1 "November 2026" "proofix 0.10.0" "User Commands"
 .SH NAME
 proofix \- fix typos and punctuation in Markdown, under audit
 .SH SYNOPSIS
@@ -129,6 +129,19 @@ sentence with commas corrected; a diff guard admits only insertions and
 deletions of commas and rejects anything else. Comma splices and other
 faults the model notices are reported as notes, not changed. Serial
 commas are left to stylefix's style guide.
+.PP
+A program that calls proofix as a library can have matters of taste asked
+instead of applied, with
+.B Options.offer
+naming the tiers:
+.B compounds
+and
+.BR commas .
+An offered compound form becomes a question, with the model's pick as the
+suggestion. For commas, the model labels each change required or optional.
+A required comma is added. Removing a comma the author wrote, and every
+optional change, becomes a question about that one comma. The command line
+does not offer.
 .PP
 Code, link targets, URLs, HTML and front matter are never touched.
 LanguageTool runs twice: mechanical fixes first, then judgement calls on
