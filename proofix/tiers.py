@@ -210,12 +210,22 @@ CAPITAL_RULE = ("Choose the capitalized word if it starts a sentence. KEEP if it
                 "name, a username or a brand.")
 
 
+NAME_RULE = ("Choose the capitalized word if it is a name in this sentence: a person, place, "
+             "organization, brand, day, month, holiday, language or nationality. KEEP if it is "
+             "an ordinary word here, or written in lower case on purpose (a username, a command).")
+CASE_SPELLING_RULE = (NAME_RULE + " If it is instead a misspelled ordinary word, choose the "
+                      "correct spelling.")
+
+
 def capital_item(text: str, st: caps.Start, item_id: int) -> Item:
-    """An adjudication item for a sentence start capitals.py is unsure of."""
+    """An adjudication item for a sentence start capitals.py is unsure of, or a name
+    candidate it found."""
     line, col = _line_col(text, st.pos)
-    return Item(item_id, st.word, (st.capitalized, "KEEP"), CAPITAL_RULE,
+    rule, explain = ((NAME_RULE, f"'{st.word}' may be a name: {st.why}.") if st.name
+                     else (CAPITAL_RULE, f"'{st.word}' may start a sentence: {st.why}."))
+    return Item(item_id, st.word, (st.capitalized, "KEEP"), rule,
                 sentence_context(text, st.pos, st.end), line, col, col + len(st.word) - 1,
-                source="capitals", explain=f"'{st.word}' may start a sentence: {st.why}.")
+                source="capitals", explain=explain)
 
 
 def double_message(text: str, d: Double) -> str:
@@ -254,21 +264,25 @@ def _repeat_double(text: str, m: Match) -> Double | None:
     return Double(m.start + len(first), m.end, second, False, first, capitalised)
 
 
-def _case_phrases(text: str, matches: list[Match]) -> list[tuple[int, int]]:
-    """Spans of matches that recase several words at once ("new york" -> "New York")."""
-    return [(m.start, m.end) for m in matches if m.replacements and " " in text[m.start:m.end].strip()
+def _case_phrases(text: str, matches: list[Match]) -> list[Match]:
+    """Matches that recase several words at once ("new york" -> "New York")."""
+    return [m for m in matches if m.replacements and " " in text[m.start:m.end].strip()
             and m.replacements[0] != text[m.start:m.end]
             and m.replacements[0].lower() == text[m.start:m.end].lower()]
 
 
 def capital_outright(text: str, m: Match, phrases: list[tuple[int, int]]) -> bool:
     """True when a LanguageTool match only adds capitals and is right in every context:
-    the lower-case "i" on its own (I_LOWERCASE), or a spelling match whose first
-    suggestion is the same word recased and which caps.proper_case accepts ("paris"
-    -> "Paris"). Never part of a multi-word name another match recases as a whole
-    ("hong kong"): that one is routed."""
+    the lower-case "i" on its own (I_LOWERCASE), a multi-word name caps.phrase_case
+    accepts ("hong kong"), or a spelling match whose first suggestion is the same word
+    recased and which caps.proper_case accepts ("paris" -> "Paris"). A word inside a
+    multi-word name (`phrases`) is left to that name's match."""
     original = text[m.start:m.end]
-    if not m.replacements or _overlaps(m, phrases):
+    if not m.replacements:
+        return False
+    if (m.start, m.end) in phrases:
+        return caps.phrase_case(original, m.replacements[0])
+    if _overlaps(m, phrases):
         return False
     rep = m.replacements[0]
     before, after = text[m.start - 1:m.start] if m.start else "", text[m.end:m.end + 1]
@@ -291,7 +305,10 @@ def partition(text: str, matches: list[Match], accept: set[str] | None = None,
     next_id = 1
     doubles = {(d.first_start, d.end): d for d in doubled_words(text, spans)}
     spacing: set[tuple[int, str, str]] | None = None
-    phrases = _case_phrases(text, matches) if capitals else []
+    case_phrases = _case_phrases(text, matches) if capitals else []
+    phrases = [(m.start, m.end) for m in case_phrases]
+    # a word inside a multi-word name applied outright is settled by it: not raised again
+    settled = [(m.start, m.end) for m in case_phrases if caps.phrase_case(text[m.start:m.end], m.replacements[0])]
     for m in matches:
         if m.rule in IGNORED or _overlaps(m, spans):
             continue
@@ -300,6 +317,8 @@ def partition(text: str, matches: list[Match], accept: set[str] | None = None,
             continue
         if m.rule in SPELLING and ("British English" in m.message or "American English" in m.message):
             continue          # a variety difference, not a typo: stylefix's job
+        if settled and (m.start, m.end) not in settled and _overlaps(m, settled):
+            continue
         if capitals and capital_outright(text, m, phrases):
             edits.append(to_edit(text, m, m.replacements[0], "capitals"))
             continue
@@ -334,7 +353,11 @@ def partition(text: str, matches: list[Match], accept: set[str] | None = None,
                 start, end, reps = _readable(text, start, end, reps)
             word = text[start:end]
             options = tuple(dict.fromkeys(r for r in reps if r != word)) + ("KEEP",)
-            if m.rule in SPELLING:
+            if m.rule in SPELLING and capitals and reps[0].lower() == original.lower() != reps[0]:
+                # "york", "bill" flagged with a capital first: a name, or an ordinary word?
+                rule, source = CASE_SPELLING_RULE, "capitals"
+                explain = f"'{original}' may be a name, written '{reps[0]}'."
+            elif m.rule in SPELLING:
                 rule, explain, source = SPELLING_RULE, spelling_explain(original, m.rule), "spelling"
             else:
                 rule, explain, source = GRAMMAR_RULE.format(rule=m.rule), lt_explain(m.message), "grammar"

@@ -78,22 +78,24 @@ and lists "Press : to enter" and the like for review.
 .B capitals
 Capital letters, part of tiers 1 and 2; on unless
 .B \-\-no\-capitals
-is given. A lower-case sentence start is capitalized outright when it opens a
-paragraph or a quote, or follows a period, question mark or exclamation mark
-after an ordinary dictionary word, and is itself a dictionary word. A
-heading's first word, a list item or footnote that ends like a sentence, a
-period after a number or a name, a sentence inside quotes and a word the
-dictionaries don't know ("npm") go to the model with KEEP, or are listed for
-review. Code, front matter, links and link text, URLs, wikilinks, tags, table
-rows, HTML, list items that don't end like a sentence, words with a capital
-already (iPhone), file names, Dataview fields ("status::") and words after an
-abbreviation, an initial or an ellipsis are left alone.
-A spelling match is capitalized outright only when its first suggestion adds a
-capital first letter and the lower-case form is in neither dictionary
-("paris", "shakespearean"). A word that is also a common word (bill, may,
-john, french), an acronym ("url"), part of a multi-word name ("hong kong")
-and a word joined to a file name or handle stay questions. A lone "i"
-becomes "I".
+is given. Clear cases are fixed outright: a dictionary word that opens a
+paragraph, quote or heading, opens a list item or footnote that ends like a
+sentence, or follows a period, question mark or exclamation mark after a word,
+a number or a name; a proper noun LanguageTool flags whose lower-case form is
+in neither dictionary
+.RI ( paris ", " url ", " "hong kong" );
+and a lone "i". The model decides, with KEEP, the ambiguous ones: an unknown
+start word
+.RI ( npm ),
+a word after "etc.", "U.S." or an initial, a name that is also a common word
+.RI ( york ", " french ", " "new york" ),
+and a lower-case name LanguageTool misses where the context points to one: after
+a title
+.RI ( "Dr. smith" ),
+written capitalized elsewhere in running text, or joined by "and" to a name.
+Without a model these are listed for review. List items that don't end like a
+sentence, table cells, code, links, tags, HTML, file names and words after a
+Latin tag, a unit or an ellipsis are left alone.
 .TP
 .B 2 adjudicated
 Unknown words and grammar rules with candidate fixes. LanguageTool
