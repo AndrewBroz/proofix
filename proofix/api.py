@@ -15,7 +15,7 @@ from adjudicate.core import Decision
 from adjudicate.llm import Endpoint
 
 from . import basics, capitals, confusables, consistency, hygiene
-from .commas import CommaCache, CommaResult, comma_edits, correct_commas
+from .commas import CommaCache, CommaResult, correct_commas, offer_item, split_edits
 from .lt import LanguageToolServer, Match, find_languagetool, run_languagetool
 from .tiers import (IGNORED, MECHANICAL, REPEAT, VARIETY_DISABLED, Partition, _line_col,
                     accepted_double, capital_item, confusable_item, double_item, double_message, double_route,
@@ -43,6 +43,8 @@ class Options:
     replay_cache: bool = False    # ask with no endpoint: matches, doubles, held typos and compounds
                                   # go through adjudicate(), answered from the cache or left undecided
     oxford_ize: bool = False      # the style guide uses -ize: LanguageTool's Oxford rules stay on
+    offer: frozenset[str] = frozenset()   # tiers whose matters of taste are asked, not applied:
+                                          # "compounds" and "commas"; other names are ignored
 
 
 @dataclass
@@ -464,6 +466,8 @@ def fix(text: str, options: Options, endpoint: Endpoint | None, cache: Cache,
             c_edits = []
             for d in c_decisions:
                 d.withhold(o.min_confidence)
+                if "compounds" in o.offer and d.item.source == "compound":
+                    d.offer()
                 if not d.replacement:
                     continue
                 for g in groups[d.item.id]:
@@ -481,12 +485,31 @@ def fix(text: str, options: Options, endpoint: Endpoint | None, cache: Cache,
 
     before_commas = new_text
     comma_results: list[CommaResult] = []
+    comma_decisions: list[Decision] = []
     if "commas" not in skip and o.commas != "none":
+        label = "commas" in o.offer
         cedits, comma_results = correct_commas(new_text, o.target, ep, comma_cache,
-                                               o.optional_commas, o.min_confidence,
+                                               "label" if label else o.optional_commas, o.min_confidence,
                                                parallel=o.parallel, verbose=o.verbose,
                                                gate=o.commas == "gated",
                                                max_sentences=o.max_sentences)
+        if label:
+            # Each offered edit is a question. A user's answer from the cache applies it
+            # or leaves it; otherwise the model's edit is the suggestion.
+            offered = []
+            for r in comma_results:
+                for e in split_edits(new_text, r)[1]:
+                    if (item := offer_item(new_text, e, len(offered) + 1)) is not None:
+                        offered.append((r, item))
+            answers = adjudicate(None, f"proofix|{o.target}", [item for _, item in offered], cache)
+            for (r, item), d in zip(offered, answers):
+                if not d.user:
+                    d = Decision(item, item.options[0], r.confidence, r.reason.removesuffix(" (cached)"),
+                                 cached=r.reason.endswith("(cached)"))
+                    d.offer()
+                elif d.replacement is not None:
+                    cedits.append(Edit(item.line, item.start, item.end, item.word, d.replacement, "commas"))
+                comma_decisions.append(d)
         final, cskipped = apply_edits(new_text, cedits)
         applied += [e for e in cedits if e not in cskipped]
         new_text = final
@@ -494,10 +517,12 @@ def fix(text: str, options: Options, endpoint: Endpoint | None, cache: Cache,
     # Most specific label last-wins-first: commas, then adjudicated, then plain edits.
     ann: list[Annotation] = []
     for r in comma_results:
-        if r.status == "edit" and r.new_text:
-            by = "cache" if r.reason.endswith("(cached)") else ("model" if ep is not None else "rule")
-            for e in comma_edits(before_commas, r.sentence, r.new_text):
-                ann.append(Annotation(e.original, e.replacement, "commas", r.reason, by, r.confidence))
+        by = "cache" if r.reason.endswith("(cached)") else ("model" if ep is not None else "rule")
+        for e in split_edits(before_commas, r)[0]:
+            ann.append(Annotation(e.original, e.replacement, "commas", r.reason, by, r.confidence))
+    for d in comma_decisions:
+        if d.replacement is not None:
+            ann.append(Annotation(d.item.word, d.replacement, "commas", d.reason, "cache", d.confidence))
     for d in decisions:
         if d.replacement is not None:
             ann.append(Annotation(d.item.word, confusables.in_note_style(d.replacement, apostrophe),
@@ -535,7 +560,9 @@ def fix(text: str, options: Options, endpoint: Endpoint | None, cache: Cache,
     # Offsets into fix()'s input: back through the stages, then through hygiene's
     # normalisation (CRLF and lone CR to LF, NFC), which no stage records.
     undecided = [d for d in decisions if d.choice is None]
-    normalised = _line_spans(original, stages[0][0]) if undecided and original != stages[0][0] else []
+    comma_questions = [d for d in comma_decisions if d.choice is None]
+    normalised = (_line_spans(original, stages[0][0])
+                  if (undecided or comma_questions) and original != stages[0][0] else [])
 
     def input_offset(item, pos: int, end: bool = False) -> int:
         return _unshift(normalised, _unstaged(item_stage(item)[0], pos, end), end)
@@ -546,6 +573,12 @@ def fix(text: str, options: Options, endpoint: Endpoint | None, cache: Cache,
                    if d.item.source == "repeat" else f"'{d.item.word}': {d.reason}")
         review_items.append(question(d, f"proofix|{o.target}", item_line(d.item), input_offset(d.item, s),
                                      input_offset(d.item, e, end=True), message, "proofix"))
+    for d in comma_questions:       # on the text before the comma tier: after every stage
+        s, e = to_offsets(before_commas, Edit(d.item.line, d.item.start, d.item.end, "", "", ""))
+        review_items.append(question(d, f"proofix|{o.target}", _input_line(stages, s),
+                                     _unshift(normalised, _unstaged(stages, s)),
+                                     _unshift(normalised, _unstaged(stages, e, True), True),
+                                     f"comma: '{d.item.word}' -> '{d.item.options[0]}'", "proofix"))
     for r in comma_results:
         if r.status in ("rejected", "note"):
             review_items.append(ReviewItem(_input_line(stages, r.sentence.start),
@@ -553,5 +586,5 @@ def fix(text: str, options: Options, endpoint: Endpoint | None, cache: Cache,
         elif r.status == "error" and r.reason != "no model configured":   # reported once, as a skipped capability
             review_items.append(ReviewItem(_input_line(stages, r.sentence.start),
                                            "note", r.reason, "commas", "proofix"))
-    return Result(new_text, changes, review_items, skipped, applied, decisions, comma_results,
-                  review, typos_fixed, hygiene_notes, lt_missing)
+    return Result(new_text, changes, review_items, skipped, applied, decisions + comma_decisions,
+                  comma_results, review, typos_fixed, hygiene_notes, lt_missing)

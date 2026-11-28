@@ -213,3 +213,156 @@ def test_offsets_crlf_one_word_line(monkeypatch):
     text = "First.\r\ne-mail\r\nand the email.\r\n"
     [i] = undecided(ask(text))
     assert text[i.start:i.end] == "e-mail"
+
+
+# Options.offer: matters of taste are asked, with the model's pick as the suggestion.
+
+def test_offered_compounds_are_questions(monkeypatch):
+    monkeypatch.setenv("PATH", "/nonexistent")
+    text = "Send an e-mail.\n"
+    assert ask(text, ep=Picks(0.95)).text == "Send an email.\n"
+    r = ask(text, ep=Picks(0.95), offer=frozenset({"compounds"}))
+    assert r.text == text
+    [i] = undecided(r)
+    assert i.check == "compound" and text[i.start:i.end] == "e-mail"
+    assert (i.options, i.suggestion, i.confidence) == (("email",), "email", 0.95)
+    assert "low confidence" not in i.message
+
+
+def test_offered_compound_keeps_the_users_answer(monkeypatch):
+    monkeypatch.setenv("PATH", "/nonexistent")
+    text = "Send an e-mail.\n"
+    cache = Cache(None)
+    [d] = ask(text, ep=Picks(0.95), cache=cache).decisions
+    cache.put_user(Cache.key("proofix|us", d.item), "email")
+    r = ask(text, cache=cache, offer=frozenset({"compounds"}))
+    assert r.text == "Send an email.\n" and undecided(r) == []
+
+
+GROUPED = "When people speak or walk, or dance or sing or play an instrument, they move."
+LATE = "Although the committee met for three hours on Tuesday the vote was postponed in the end."
+
+
+class Labels(Endpoint):
+    """Answers the comma prompt in label mode from a table: sentence -> (required, preferred)."""
+    def __init__(self, table, confidence=0.9):
+        super().__init__(url="http://x/v1", model="m")
+        self.table, self.confidence, self.systems = table, confidence, []
+
+    def chat(self, system, user, timeout=None, json_mode=True):
+        self.systems.append(system)
+        if "comma placement" not in system:
+            return json.dumps({"decisions": []})
+        changed = []
+        for line in user.splitlines():
+            n, sentence = line.split(". ", 1)
+            if sentence in self.table:
+                required, preferred = self.table[sentence]
+                changed.append({"id": int(n), "required": required, "preferred": preferred,
+                                "confidence": self.confidence, "reason": "model says so"})
+        return json.dumps({"changed": changed, "notes": []})
+
+
+def labelled(text, ep=None, cache=None, comma_cache=None, **kw):
+    kw.setdefault("skip", frozenset({"typos"}))
+    return api.fix(text, api.Options(offer=frozenset({"commas"}), **kw), ep, cache or Cache(None),
+                   comma_cache if comma_cache is not None else CommaCache(None))
+
+
+def comma_questions(r):
+    return [i for i in r.review if i.check == "commas"]
+
+
+def test_label_mode_offers_removing_the_authors_comma(monkeypatch):
+    monkeypatch.setenv("PATH", "/nonexistent")
+    ep = Labels({GROUPED: (GROUPED, GROUPED.replace("walk,", "walk"))})
+    r = labelled(GROUPED + "\n", ep)
+    assert r.text == GROUPED + "\n"
+    [q] = comma_questions(r)
+    assert q.kind == "undecided" and q.pass_ == "proofix"
+    assert (q.options, q.suggestion, q.confidence) == (("walk",), "walk", 0.9)
+    assert GROUPED[q.start:q.end] == "walk,"
+    assert q.reason == "model says so" and q.explain and "KEEP" not in q.explain
+    [system] = [s for s in ep.systems if "comma placement" in s]
+    assert "required" in system and "optional" in system
+
+
+def test_label_mode_applies_required_and_offers_optional(monkeypatch):
+    monkeypatch.setenv("PATH", "/nonexistent")
+    required = LATE.replace("Tuesday", "Tuesday,")
+    preferred = required.replace("hours", "hours,")
+    r = labelled(LATE + "\n", Labels({LATE: (required, preferred)}))
+    assert r.text == required + "\n"
+    [q] = comma_questions(r)
+    assert (q.options, q.suggestion) == (("hours,",), "hours,")
+    assert LATE[q.start:q.end] == "hours"
+    assert apply_changes(LATE + "\n", r.changes) == r.text
+    assert [c.after for c in r.changes if c.check == "commas"] == [","]
+
+
+def test_label_mode_never_applies_a_required_removal(monkeypatch):
+    monkeypatch.setenv("PATH", "/nonexistent")
+    text = "The committee, decided to postpone the vote."
+    fixed = text.replace("committee,", "committee")
+    r = labelled(text + "\n", Labels({text: (fixed, fixed)}))
+    assert r.text == text + "\n"
+    [q] = comma_questions(r)
+    assert (q.options, q.suggestion) == (("committee",), "committee")
+
+
+def test_answered_comma_question_applies(monkeypatch):
+    monkeypatch.setenv("PATH", "/nonexistent")
+    comma_cache, cache = CommaCache(None), Cache(None)
+    ep = Labels({GROUPED: (GROUPED, GROUPED.replace("walk,", "walk"))})
+    [q] = comma_questions(labelled(GROUPED + "\n", ep, cache, comma_cache))
+    cache.put_user(q.key, "walk")
+    r = labelled(GROUPED + "\n", None, cache, comma_cache)      # from the caches, no model
+    assert r.text == GROUPED.replace("walk,", "walk") + "\n"
+    assert comma_questions(r) == []
+    assert apply_changes(GROUPED + "\n", r.changes) == r.text
+    cache.put_user(q.key, "KEEP")
+    r = labelled(GROUPED + "\n", None, cache, comma_cache)
+    assert r.text == GROUPED + "\n" and comma_questions(r) == []
+
+
+def test_label_mode_guards_both_sentences(monkeypatch):
+    monkeypatch.setenv("PATH", "/nonexistent")
+    ep = Labels({GROUPED: (GROUPED, GROUPED.replace("walk,", "walk;"))})
+    r = labelled(GROUPED + "\n", ep)
+    assert r.text == GROUPED + "\n"
+    assert [q.kind for q in comma_questions(r)] == ["rejected"]
+
+
+def test_label_mode_has_its_own_cache_entries(monkeypatch):
+    monkeypatch.setenv("PATH", "/nonexistent")
+    comma_cache = CommaCache(None)
+    leave = CommaCache.key("us|leave", GROUPED)
+    comma_cache.data[leave] = {"text": GROUPED, "confidence": 1.0, "reason": ""}
+    labelled(GROUPED + "\n", Labels({GROUPED: (GROUPED, GROUPED.replace("walk,", "walk"))}),
+             comma_cache=comma_cache)
+    assert comma_cache.data[leave] == {"text": GROUPED, "confidence": 1.0, "reason": ""}
+    entry = comma_cache.data[CommaCache.key("us|label", GROUPED)]
+    assert (entry["text"], entry["preferred"]) == (GROUPED, GROUPED.replace("walk,", "walk"))
+
+
+def test_no_offer_leaves_commas_as_today(monkeypatch):
+    monkeypatch.setenv("PATH", "/nonexistent")
+    class Plain(Endpoint):
+        def chat(self, system, user, timeout=None, json_mode=True):
+            assert "required" not in system
+            if "comma placement" not in system:
+                return json.dumps({"decisions": []})
+            return json.dumps({"changed": [{"id": 1, "text": GROUPED.replace("walk,", "walk"),
+                                            "confidence": 0.9, "reason": "r"}]})
+    r = api.fix(GROUPED + "\n", api.Options(skip=frozenset({"typos"}), offer=frozenset({"nonsense"})),
+                Plain(url="http://x/v1", model="m"), Cache(None), CommaCache(None))
+    assert r.text == GROUPED.replace("walk,", "walk") + "\n"
+    assert comma_questions(r) == []
+
+
+def test_comma_question_offsets_crlf_input(monkeypatch):
+    monkeypatch.setenv("PATH", "/nonexistent")
+    text = "First line here.\r\n" + GROUPED + "\r\n"
+    r = labelled(text, Labels({GROUPED: (GROUPED, GROUPED.replace("walk,", "walk"))}))
+    [q] = comma_questions(r)
+    assert text[q.start:q.end] == "walk," and q.line == 2

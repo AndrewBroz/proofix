@@ -81,6 +81,34 @@ target variety's dictionary, because that is what every style guide
 defers to; the guide only adds AP's lighter hyphenation. Comma splices are not "fixed"
 by changing punctuation; they are reported as notes.
 
+## Asking instead of applying
+
+A program that calls proofix as a library (`proofix.api.fix`) can have
+matters of taste asked instead of applied. `Options.offer` names the tiers
+whose picks are offered: `compounds` and `commas`. Other names are ignored.
+It is empty by default, and then proofix behaves as described above. The
+command line does not set it.
+
+- `compounds`: the model's pick for a compound form ("e-mail" or "email")
+  becomes a question, with the pick as its suggestion, however confident
+  the model is. Terms the document capitalises two ways are still decided
+  by the model.
+- `commas`: the comma model labels each change. A change is required when
+  the grammar needs it, such as a comma after a long introductory clause
+  or around a non-restrictive clause. It is optional when it follows a
+  convention, such as a comma after a short introductory phrase or before a
+  short final clause. A required comma is added. Removing a comma the
+  author wrote is always a question, and so is every optional change. Each
+  question is about one comma: the word before it as written ("walk,"),
+  with the edited form ("walk") as the option and the suggestion. The model
+  still never adds or removes a serial comma, never "fixes" a comma splice,
+  and the diff guard checks both versions it returns.
+
+Answers are stored like any other answer in the decision cache, under the
+question's key. A later run applies an answer, or leaves the text for KEEP,
+and asks nothing. Confusable words are questions of fact and are never
+offered.
+
 ## What goes to the model, and how much
 
 Only the residue after the rule engines:
