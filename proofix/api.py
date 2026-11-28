@@ -14,16 +14,16 @@ from adjudicate.apply import to_offsets
 from adjudicate.core import Decision
 from adjudicate.llm import Endpoint
 
-from . import basics, consistency, hygiene
+from . import basics, capitals, consistency, hygiene
 from .commas import CommaCache, CommaResult, comma_edits, correct_commas
 from .lt import LanguageToolServer, Match, find_languagetool, run_languagetool
 from .tiers import (IGNORED, MECHANICAL, REPEAT, VARIETY_DISABLED, Partition, _line_col,
-                    accepted_double, double_item, double_message, double_route, partition,
-                    typos_edits, typos_item, typos_matches)
+                    accepted_double, capital_item, double_item, double_message, double_route,
+                    partition, typos_edits, typos_item, typos_matches)
 
 TASK = "You are a meticulous copy editor fixing typos and punctuation in a document written in {variety}."
 VARIETY = {"us": "American English", "uk": "British English"}
-TIERS = ("hygiene", "mechanical", "basics", "typos", "adjudicated", "compounds", "commas")
+TIERS = ("hygiene", "mechanical", "basics", "typos", "adjudicated", "capitals", "compounds", "commas")
 
 
 @dataclass
@@ -269,7 +269,8 @@ def fix(text: str, options: Options, endpoint: Endpoint | None, cache: Cache,
         matches = run_languagetool(text, o.target, o.lt_level, disabled=disabled, server=lt_server,
                                    ensure=ensure)
         lt_flagged = {m.start for m in matches if m.rule == REPEAT}
-        p1 = partition(text, matches, accept, adjudicate_available=False)
+        p1 = partition(text, matches, accept, adjudicate_available=False,
+                       capitals="capitals" not in skip)
         edits += p1.edits
         lt_repeats = {(e.line, e.start) for e in p1.edits if e.source == REPEAT}
         if "adjudicated" in skip:      # no pass 2 to route them: keep pass 1's mechanical reviews
@@ -302,7 +303,8 @@ def fix(text: str, options: Options, endpoint: Endpoint | None, cache: Cache,
     if lt_pass2:
         matches = run_languagetool(text, o.target, o.lt_level, disabled=disabled, server=lt_server,
                                    ensure=ensure)
-        part = partition(text, matches, accept, adjudicate_available=asking)
+        part = partition(text, matches, accept, adjudicate_available=asking,
+                         capitals="capitals" not in skip)
         item_rules.update(part.rules)
         # Pass 2's outright edits are audited like pass 1's: anything pass 1 exposed, a repeat
         # pass 1 did not catch ("the  the"), or an edit that lost to an overlapping one there.
@@ -341,6 +343,25 @@ def fix(text: str, options: Options, endpoint: Endpoint | None, cache: Cache,
         if use_spacing:
             review += [Match(p, p + 1, "basics", "", f"space before '{mark}'", "")
                        for p, mark in basics.spacing_notes(text, spans)]
+    if "capitals" not in skip:
+        # Lower-case sentence starts: sure ones capitalized, the rest a model or a person
+        # decides. A word another check already routes is not raised twice.
+        taken = ({(e.line, e.start) for e in edits} | {(i.line, i.start) for i in part.items}
+                 | {_line_col(text, m.start) for m in review})
+        next_id = max((i.id for i in part.items), default=0) + 1
+        for st in capitals.sentence_starts(text, protected_spans(text), accept):
+            line, col = _line_col(text, st.pos)
+            if (line, col) in taken:
+                continue
+            if st.sure:
+                edits.append(Edit(line, col, col + len(st.word) - 1, st.word, st.capitalized, "capitals"))
+            elif asking:
+                part.items.append(capital_item(text, st, next_id))
+                item_rules[next_id] = "SENTENCE_START"
+                next_id += 1
+            else:
+                review.append(Match(st.pos, st.end, "capitals", "",
+                                    f"'{st.word}' may start a sentence ({st.why}): '{st.capitalized}'?", ""))
     if not lt_pass2 and p1_rejected_repeats:
         # A pass-1 repeat edit that lost to an overlapping edit, with no pass 2 to catch it
         # and basics not routing it either: a person decides, nothing is dropped silently.

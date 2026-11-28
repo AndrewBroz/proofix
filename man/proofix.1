@@ -1,4 +1,4 @@
-.TH PROOFIX 1 "November 2026" "proofix 0.8.2" "User Commands"
+.TH PROOFIX 1 "November 2026" "proofix 0.9.0" "User Commands"
 .SH NAME
 proofix \- fix typos and punctuation in Markdown, under audit
 .SH SYNOPSIS
@@ -75,6 +75,26 @@ around commas, periods, semicolons and colons where that is provably right
 (never next to a digit, in an emoticon or :shortcode:, or before ".bashrc"),
 and lists "Press : to enter" and the like for review.
 .TP
+.B capitals
+Capital letters, part of tiers 1 and 2; on unless
+.B \-\-no\-capitals
+is given. A lower-case sentence start is capitalized outright when it opens a
+paragraph or a quote, or follows a period, question mark or exclamation mark
+after an ordinary dictionary word, and is itself a dictionary word. A
+heading's first word, a list item or footnote that ends like a sentence, a
+period after a number or a name, a sentence inside quotes and a word the
+dictionaries don't know ("npm") go to the model with KEEP, or are listed for
+review. Code, front matter, links and link text, URLs, wikilinks, tags, table
+rows, HTML, list items that don't end like a sentence, words with a capital
+already (iPhone), file names, Dataview fields ("status::") and words after an
+abbreviation, an initial or an ellipsis are left alone.
+A spelling match is capitalized outright only when its first suggestion adds a
+capital first letter and the lower-case form is in neither dictionary
+("paris", "shakespearean"). A word that is also a common word (bill, may,
+john, french), an acronym ("url"), part of a multi-word name ("hong kong")
+and a word joined to a file name or handle stay questions. A lone "i"
+becomes "I".
+.TP
 .B 2 adjudicated
 Unknown words and grammar rules with candidate fixes. LanguageTool
 proposes; a language model picks one or KEEP from the sentence and the rule's
@@ -127,6 +147,11 @@ Skip the typos pre-pass.
 .TP
 .B \-\-no\-hygiene
 Skip the hygiene tier.
+.TP
+.B \-\-no\-capitals
+Leave capital letters alone: sentence starts and proper nouns are not
+capitalized, and proper nouns LanguageTool flags are spelling questions as
+before.
 .TP
 .B \-\-no\-consistency
 Skip the compounds and consistency tier.

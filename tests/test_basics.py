@@ -28,6 +28,8 @@ class FakeEndpoint(Endpoint):
 
 
 def run(text, ep=None, **kw):
+    # These tests write lower-case fragments; test_capitals covers capital letters.
+    kw["skip"] = frozenset(kw.get("skip", ())) | {"capitals"}
     return api.fix(text, api.Options(**kw), ep, Cache(None), CommaCache(None))
 
 

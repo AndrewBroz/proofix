@@ -9,7 +9,7 @@ from dataclasses import dataclass, field, replace
 from adjudicate import Edit, Item, protected_spans, sentence_context
 from adjudicate.apply import to_offsets
 
-from . import basics
+from . import basics, capitals as caps
 
 from .basics import CLOSED_DOUBLES, DOUBLE_EXPLAIN, DOUBLE_RULE, Double, double_edit, doubled_words
 from .lt import Match
@@ -36,7 +36,8 @@ MOVED = {"SENTENCE_WHITESPACE", "UNLIKELY_OPENING_PUNCTUATION"}
 # ENGLISH_WORD_REPEAT_RULE is not in DETERMINISTIC: "that that" and "had had" are often
 # grammatical, so its matches are routed in partition() as basics routes doubles.
 REPEAT = "ENGLISH_WORD_REPEAT_RULE"
-# Rules stylefix owns, or that misfire on Markdown.
+# Rules stylefix owns, or that misfire on Markdown. UPPERCASE_SENTENCE_START reads
+# Markdown as plain text; capitals.py's sentence-start check replaces it.
 IGNORED = {"EN_QUOTES", "DASH_RULE", "PUNCTUATION_PARAGRAPH_END", "UPPERCASE_SENTENCE_START",
            "WORD_CONTAINS_UNDERSCORE", "ARROWS", "MULTIPLICATION_SIGN", "EN_UNPAIRED_BRACKETS"}
 SPELLING = {"MORFOLOGIK_RULE_EN_US", "MORFOLOGIK_RULE_EN_GB", "MORFOLOGIK_RULE_EN_AU",
@@ -204,6 +205,19 @@ def double_item(text: str, d: Double, item_id: int) -> Item:
                 explain=DOUBLE_EXPLAIN)
 
 
+CAPITAL_RULE = ("Choose the capitalized word if it starts a sentence. KEEP if it does not start "
+                "a sentence, or if it is written in lower case on purpose: a command, a file "
+                "name, a username or a brand.")
+
+
+def capital_item(text: str, st: caps.Start, item_id: int) -> Item:
+    """An adjudication item for a sentence start capitals.py is unsure of."""
+    line, col = _line_col(text, st.pos)
+    return Item(item_id, st.word, (st.capitalized, "KEEP"), CAPITAL_RULE,
+                sentence_context(text, st.pos, st.end), line, col, col + len(st.word) - 1,
+                source="capitals", explain=f"'{st.word}' may start a sentence: {st.why}.")
+
+
 def double_message(text: str, d: Double) -> str:
     return f"repeated word '{d.text}'"
 
@@ -240,8 +254,34 @@ def _repeat_double(text: str, m: Match) -> Double | None:
     return Double(m.start + len(first), m.end, second, False, first, capitalised)
 
 
+def _case_phrases(text: str, matches: list[Match]) -> list[tuple[int, int]]:
+    """Spans of matches that recase several words at once ("new york" -> "New York")."""
+    return [(m.start, m.end) for m in matches if m.replacements and " " in text[m.start:m.end].strip()
+            and m.replacements[0] != text[m.start:m.end]
+            and m.replacements[0].lower() == text[m.start:m.end].lower()]
+
+
+def capital_outright(text: str, m: Match, phrases: list[tuple[int, int]]) -> bool:
+    """True when a LanguageTool match only adds capitals and is right in every context:
+    the lower-case "i" on its own (I_LOWERCASE), or a spelling match whose first
+    suggestion is the same word recased and which caps.proper_case accepts ("paris"
+    -> "Paris"). Never part of a multi-word name another match recases as a whole
+    ("hong kong"): that one is routed."""
+    original = text[m.start:m.end]
+    if not m.replacements or _overlaps(m, phrases):
+        return False
+    rep = m.replacements[0]
+    before, after = text[m.start - 1:m.start] if m.start else "", text[m.end:m.end + 1]
+    if m.rule == "I_LOWERCASE":
+        return (original == "i" and rep == "I" and (not before or before.isspace() or before in "\"\u201c")
+                and (not after or after.isspace() or after in "'\u2019,;:!?"))
+    return m.rule in SPELLING and caps.proper_case(text, m.start, m.end, rep)
+
+
 def partition(text: str, matches: list[Match], accept: set[str] | None = None,
-              adjudicate_available: bool = True) -> Partition:
+              adjudicate_available: bool = True, capitals: bool = True) -> Partition:
+    """Sort LanguageTool matches into edits, items and review. With `capitals`, a
+    match that only adds capitals is applied where capital_outright allows."""
     accept = {w.lower() for w in (accept or ())}
     spans = protected_spans(text)
     edits: list[Edit] = mechanical_edits(text, spans)
@@ -251,6 +291,7 @@ def partition(text: str, matches: list[Match], accept: set[str] | None = None,
     next_id = 1
     doubles = {(d.first_start, d.end): d for d in doubled_words(text, spans)}
     spacing: set[tuple[int, str, str]] | None = None
+    phrases = _case_phrases(text, matches) if capitals else []
     for m in matches:
         if m.rule in IGNORED or _overlaps(m, spans):
             continue
@@ -259,6 +300,9 @@ def partition(text: str, matches: list[Match], accept: set[str] | None = None,
             continue
         if m.rule in SPELLING and ("British English" in m.message or "American English" in m.message):
             continue          # a variety difference, not a typo: stylefix's job
+        if capitals and capital_outright(text, m, phrases):
+            edits.append(to_edit(text, m, m.replacements[0], "capitals"))
+            continue
         if m.rule == REPEAT:
             # Routed exactly as basics routes its doubles; see _repeat_double for
             # matches basics' pattern does not cover.
