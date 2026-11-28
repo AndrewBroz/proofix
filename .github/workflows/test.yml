@@ -28,5 +28,13 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       # --no-sources takes sibling packages from PyPI instead of ../, as users get them.
-      - run: uv sync --no-sources
+      # Waits up to three minutes in all: PyPI's index can take a minute to
+      # list a sibling package released just before this one.
+      - name: Install dependencies
+        run: |
+          for wait in 30 60 90 0; do
+            uv sync --no-sources --refresh && exit 0
+            [ "$wait" = 0 ] || sleep "$wait"
+          done
+          exit 1
       - run: uv run --no-sources pytest -q
