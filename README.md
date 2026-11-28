@@ -26,6 +26,38 @@ faults on one span ("clear.However" needs a space *and* a comma) are both
 fixed. Code spans, fenced code, link targets, URLs, HTML and front matter
 are never touched; link text is prose and is checked.
 
+## Capital letters
+
+On by default; `--no-capitals` turns it off. Two checks, both part of tiers 1 and 2:
+
+- **Sentence starts.** proofix's own check walks the Markdown blocks.
+  LanguageTool's rule reads Markdown as plain text, so it stays off. A
+  lower-case word is capitalized outright when it opens a paragraph or a
+  quote, or follows `.`, `?` or `!` after an ordinary dictionary word, and
+  is itself a dictionary word ("the meeting ran late. we left" -> "The
+  meeting ran late. We left"). The model decides, with KEEP, or the word is
+  listed for review: a heading's first word (lower-case headings may be
+  deliberate), a list item or footnote that ends like a sentence, a period
+  after a number or a name, a sentence inside quotes, and a word the
+  dictionaries don't know ("npm", a username). Left alone: code, front
+  matter, links and link text, URLs, wikilinks, embeds, tags, table rows,
+  HTML, list items that don't end like a sentence, words that already have
+  a capital (iPhone, eBay), file names ("config.yaml"), Dataview fields
+  ("status::") and words after an abbreviation ("Dr.", "e.g.", "etc.",
+  "U.S."), an initial or an ellipsis. Words on your accept list are never
+  touched.
+- **Proper nouns and adjectives.** A word LanguageTool flags as a spelling
+  mistake is capitalized outright only when its first suggestion is the same
+  word with a capital first letter, and the lower-case form is in neither the
+  American nor the British dictionary ("paris", "june", "shakespearean",
+  "atlantic"). A word that is also a common word is in a dictionary in lower
+  case (bill, mark, may, john, "to french"), so it stays a question for the
+  model or for review. So does an acronym ("url" -> "URL"), part of a
+  multi-word name ("hong kong", one question), and a word joined to a file
+  name, path or handle ("paris.md", "@paris"). A lone lower-case "i" becomes
+  "I". A name that is also a common word and that LanguageTool doesn't flag
+  ("john") is left as written.
+
 Variety spellings ("programme", "analysed") are left to stylefix. Serial
 commas are left to stylefix's style guide. Compound spelling follows the
 target variety's dictionary, because that is what every style guide

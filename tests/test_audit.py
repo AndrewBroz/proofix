@@ -52,6 +52,7 @@ def replay(monkeypatch, text, lang="en-US", fixture=None):
 
 def fix(text, ep=None, **kw):
     kw.setdefault("skip", frozenset({"commas"}))
+    kw["skip"] = frozenset(kw["skip"]) | {"capitals"}    # test_capitals covers capital letters
     return api.fix(text, api.Options(**kw), ep, Cache(None), CommaCache(None))
 
 

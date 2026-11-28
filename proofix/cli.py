@@ -42,6 +42,12 @@ Five tiers, each bounded so every change is one logged, reasoned edit:
    deletions of commas are accepted; anything else the model returns is
    rejected and reported.
 
+Capital letters (on by default; --no-capitals turns them off): a lower-case
+sentence start is capitalized when it surely starts a sentence, and a proper
+noun LanguageTool flags ("paris") when the lower-case form is in no
+dictionary. Unsure cases ("npm", a heading, "bill") go to the model with
+KEEP, or are listed for review.
+
 Without a model, tiers 0 and 1 still apply; tier 2's fixes are listed for
 review, tier 3 is skipped and sentences are not checked for commas.
 
@@ -110,6 +116,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-hygiene", action="store_true",
                    help="skip text hygiene (HTML entities, invisible characters, line endings, "
                         "decomposed accents)")
+    p.add_argument("--no-capitals", action="store_true",
+                   help="leave capital letters alone: lower-case sentence starts and proper "
+                        "nouns such as 'paris' are not capitalized (they are on by default)")
     p.add_argument("--no-consistency", action="store_true",
                    help="skip the compounds and consistency tier (closed, hyphenated or open "
                         "compounds; terms capitalised two ways)")
@@ -199,7 +208,8 @@ def main(argv: list[str] | None = None) -> int:
               "Run `proofix --setup` to configure one.", file=sys.stderr)
 
     skip = {t for t, flag in (("hygiene", args.no_hygiene), ("typos", args.no_typos),
-                              ("compounds", args.no_consistency)) if flag}
+                              ("compounds", args.no_consistency),
+                              ("capitals", args.no_capitals)) if flag}
     skip |= {"mechanical", "adjudicated"} if args.no_lt else set()
     skip |= {"commas"} if args.no_commas else set()
     options = api.Options(target=args.target, accept=frozenset(accept), lt_level=args.lt_level,
