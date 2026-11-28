@@ -14,16 +14,17 @@ from adjudicate.apply import to_offsets
 from adjudicate.core import Decision
 from adjudicate.llm import Endpoint
 
-from . import basics, capitals, consistency, hygiene
+from . import basics, capitals, confusables, consistency, hygiene
 from .commas import CommaCache, CommaResult, comma_edits, correct_commas
 from .lt import LanguageToolServer, Match, find_languagetool, run_languagetool
 from .tiers import (IGNORED, MECHANICAL, REPEAT, VARIETY_DISABLED, Partition, _line_col,
-                    accepted_double, capital_item, double_item, double_message, double_route,
+                    accepted_double, capital_item, confusable_item, double_item, double_message, double_route,
                     partition, typos_edits, typos_item, typos_matches)
 
 TASK = "You are a meticulous copy editor fixing typos and punctuation in a document written in {variety}."
 VARIETY = {"us": "American English", "uk": "British English"}
-TIERS = ("hygiene", "mechanical", "basics", "typos", "adjudicated", "capitals", "compounds", "commas")
+TIERS = ("hygiene", "mechanical", "basics", "typos", "adjudicated", "capitals", "confusables", "compounds",
+         "commas")
 
 
 @dataclass
@@ -367,6 +368,19 @@ def fix(text: str, options: Options, endpoint: Endpoint | None, cache: Cache,
                 kind = "be a name" if st.name else "start a sentence"
                 review.append(Match(st.pos, st.end, "capitals", "",
                                     f"'{st.word}' may {kind} ({st.why}): '{st.capitalized}'?", ""))
+    if "confusables" not in skip and asking:
+        # its/it's, their/there/they're and the like where the context leaves doubt: a
+        # model decides. Without one they are left: most are right. A word another check
+        # already routes is not raised twice.
+        taken = ({(e.line, e.start) for e in edits} | {(i.line, i.start) for i in part.items}
+                 | {_line_col(text, m.start) for m in review})
+        next_id = max((i.id for i in part.items), default=0) + 1
+        for c in confusables.candidates(text, protected_spans(text), accept):
+            if _line_col(text, c.pos) in taken:
+                continue
+            part.items.append(confusable_item(text, c, next_id))
+            item_rules[next_id] = "CONFUSABLE"
+            next_id += 1
     if not lt_pass2 and p1_rejected_repeats:
         # A pass-1 repeat edit that lost to an overlapping edit, with no pass 2 to catch it
         # and basics not routing it either: a person decides, nothing is dropped silently.
@@ -417,6 +431,7 @@ def fix(text: str, options: Options, endpoint: Endpoint | None, cache: Cache,
                if not any(s < m.end and m.start < t for s, t in covered)]
     system = system_prompt(TASK.format(variety=VARIETY[o.target]))
     adj_rules: dict[tuple, str] = {}
+    apostrophe = confusables.note_apostrophe(text)
     if part.items:
         decisions = adjudicate(ep, f"proofix|{o.target}", part.items, cache,
                                parallel=o.parallel, verbose=o.verbose, system=system,
@@ -424,7 +439,8 @@ def fix(text: str, options: Options, endpoint: Endpoint | None, cache: Cache,
         for d in decisions:
             d.withhold(o.min_confidence)
             if d.replacement is not None:
-                e = Edit(d.item.line, d.item.start, d.item.end, d.item.word, d.replacement, "adjudicated")
+                e = Edit(d.item.line, d.item.start, d.item.end, d.item.word,
+                         confusables.in_note_style(d.replacement, apostrophe), "adjudicated")
                 edits.append(e)
                 if d.item.id in item_rules:
                     adj_rules[(e.line, e.start, e.original, e.replacement)] = item_rules[d.item.id]
@@ -484,7 +500,8 @@ def fix(text: str, options: Options, endpoint: Endpoint | None, cache: Cache,
                 ann.append(Annotation(e.original, e.replacement, "commas", r.reason, by, r.confidence))
     for d in decisions:
         if d.replacement is not None:
-            ann.append(Annotation(d.item.word, d.replacement, "adjudicated", d.reason,
+            ann.append(Annotation(d.item.word, confusables.in_note_style(d.replacement, apostrophe),
+                                  "adjudicated", d.reason,
                                   _decided_by(d, ep is not None), d.confidence))
     ann += [Annotation(e.original, e.replacement, e.source) for e in applied]
     changes = derive_changes(original, new_text, ann, "proofix")
