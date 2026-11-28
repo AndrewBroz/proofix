@@ -58,6 +58,23 @@ join the other questions in proofix's model requests, which carry 20 items
 each, so they rarely add a request. On this project's four READMEs (about
 7,700 words) the finder raises two candidates.
 
+## Confusable words
+
+On by default; `--no-confusables` turns it off. LanguageTool catches
+its/it's and the like only when the next word or two give it away ("changed
+it's policy"). It misses "given that it's grading is automated", "Its raining
+today" and "Their going home", where the clue is further along. This check
+covers its/it's, their/there/they're, your/you're, whose/who's and then/than.
+
+An occurrence whose neighbours make it clearly right is left alone: a
+contraction before "a", "the", "not" or "been"; "its own"; "there" before a
+verb of being or after a word of place or motion; "then" after "and" or at the
+start of a clause; "than" after a comparative. Every other occurrence goes to
+the model, with the other words of its group and KEEP. They join the other
+questions in proofix's model requests, which carry 20 items each. Without a
+model they are left alone: most occurrences are right, and listing each would
+bury the real questions.
+
 Variety spellings ("programme", "analysed") are left to stylefix. Serial
 commas are left to stylefix's style guide. Compound spelling follows the
 target variety's dictionary, because that is what every style guide

@@ -10,6 +10,7 @@ from adjudicate import Edit, Item, protected_spans, sentence_context
 from adjudicate.apply import to_offsets
 
 from . import basics, capitals as caps
+from .confusables import Candidate
 
 from .basics import CLOSED_DOUBLES, DOUBLE_EXPLAIN, DOUBLE_RULE, Double, double_edit, doubled_words
 from .lt import Match
@@ -226,6 +227,14 @@ def capital_item(text: str, st: caps.Start, item_id: int) -> Item:
     return Item(item_id, st.word, (st.capitalized, "KEEP"), rule,
                 sentence_context(text, st.pos, st.end), line, col, col + len(st.word) - 1,
                 source="capitals", explain=explain)
+
+
+def confusable_item(text: str, c: Candidate, item_id: int) -> Item:
+    """An adjudication item for a confusable word whose context leaves doubt: the other
+    words of its group, or KEEP."""
+    line, col = _line_col(text, c.pos)
+    return Item(item_id, c.word, (*c.options, "KEEP"), c.rule, sentence_context(text, c.pos, c.end),
+                line, col, col + len(c.word) - 1, source="confusables", explain=c.explain)
 
 
 def double_message(text: str, d: Double) -> str:

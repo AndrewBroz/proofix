@@ -97,6 +97,16 @@ Without a model these are listed for review. List items that don't end like a
 sentence, table cells, code, links, tags, HTML, file names and words after a
 Latin tag, a unit or an ellipsis are left alone.
 .TP
+.B confusables
+Confusable words, part of tier 2; on unless
+.B \-\-no\-confusables
+is given. Every occurrence of its/it's, their/there/they're, your/you're,
+whose/who's and then/than goes to the model with the other words of its group
+and KEEP, unless its neighbours make it clearly right: a contraction before
+"a", "the", "not" or "been"; "its own"; "there" before a verb of being or after
+a word of place or motion; "then" after "and" or at the start of a clause;
+"than" after a comparative. Without a model they are left alone.
+.TP
 .B 2 adjudicated
 Unknown words and grammar rules with candidate fixes. LanguageTool
 proposes; a language model picks one or KEEP from the sentence and the rule's
@@ -154,6 +164,9 @@ Skip the hygiene tier.
 Leave capital letters alone: sentence starts and proper nouns are not
 capitalized, and proper nouns LanguageTool flags are spelling questions as
 before.
+.TP
+.B \-\-no\-confusables
+Don't ask the model about confusable words (its/it's and the like).
 .TP
 .B \-\-no\-consistency
 Skip the compounds and consistency tier.

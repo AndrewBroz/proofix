@@ -48,6 +48,12 @@ is in no dictionary ("paris"). Ambiguous cases ("npm" at a sentence start, a
 word after "etc.", a name that is also a common word such as "bill" or
 "john") go to the model with KEEP, or are listed for review.
 
+Confusable words (on by default; --no-confusables turns them off): its/it's,
+their/there/they're, your/you're, whose/who's and then/than. An occurrence
+whose neighbours make it clearly right ("it's a", "its own", "there is",
+"more than") is left alone; the rest go to the model with KEEP. Without a
+model they are left alone.
+
 Without a model, tiers 0 and 1 still apply; tier 2's fixes are listed for
 review, tier 3 is skipped and sentences are not checked for commas.
 
@@ -119,6 +125,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-capitals", action="store_true",
                    help="leave capital letters alone: lower-case sentence starts and proper "
                         "nouns such as 'paris' are not capitalized (they are on by default)")
+    p.add_argument("--no-confusables", action="store_true",
+                   help="don't ask the model about its/it's, their/there/they're, your/you're, "
+                        "whose/who's and then/than (on by default; needs a model)")
     p.add_argument("--no-consistency", action="store_true",
                    help="skip the compounds and consistency tier (closed, hyphenated or open "
                         "compounds; terms capitalised two ways)")
@@ -209,7 +218,8 @@ def main(argv: list[str] | None = None) -> int:
 
     skip = {t for t, flag in (("hygiene", args.no_hygiene), ("typos", args.no_typos),
                               ("compounds", args.no_consistency),
-                              ("capitals", args.no_capitals)) if flag}
+                              ("capitals", args.no_capitals),
+                              ("confusables", args.no_confusables)) if flag}
     skip |= {"mechanical", "adjudicated"} if args.no_lt else set()
     skip |= {"commas"} if args.no_commas else set()
     options = api.Options(target=args.target, accept=frozenset(accept), lt_level=args.lt_level,
