@@ -109,10 +109,9 @@ def note_apostrophe(text: str) -> str:
 
 def in_note_style(replacement: str, apostrophe: str) -> str:
     """`replacement` with any apostrophe inside a word written as the note writes it.
-    LanguageTool and the model suggest "you're" with a straight one."""
-    if apostrophe == "'":
-        return replacement
-    return re.sub(r"(?<=\w)'(?=\w)", apostrophe, replacement)
+    LanguageTool and the model suggest "you're" with a straight one, and a note may
+    write them all straight on purpose."""
+    return re.sub(r"(?<=\w)['’](?=\w)", apostrophe, replacement)
 
 
 def candidates(text: str, spans: list[tuple[int, int]],

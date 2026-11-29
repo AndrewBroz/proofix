@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from adjudicate import (FENCE, FRONT_MATTER, Cache, Edit, Endpoint, Item, LLMError, protected_spans,
+from adjudicate import (FENCE, FRONT_MATTER, at_sentence_start, Cache, Edit, Endpoint, Item, LLMError, protected_spans,
                         sentence_context, strip_thinking)
 from adjudicate.apply import to_offsets
 
@@ -132,8 +132,20 @@ def _paragraphs(text: str):
 
 
 def _split_paras(text: str, lo: int, hi: int):
-    for pm in re.finditer(r"[^\n]+(?:\n[^\n]+)*", text[lo:hi]):
+    """Paragraphs, and each list item on its own: an item is not part of a sentence
+    that runs on into the next item."""
+    for pm in re.finditer(r"[^\n]+(?:\n(?![ \t]*(?:[-*+]|\d{1,9}[.)])[ \t])[^\n]+)*", text[lo:hi]):
         yield lo + pm.start(), lo + pm.end()
+
+
+# A bibliographic entry: a year and a page range, a volume and issue, or "pp.".
+# "Parzen, Ann. Math. Stat. 33(3):1065–1076, 1962." is not a sentence to punctuate.
+_YEAR = re.compile(r"\b(?:1[5-9]|20)\d\d\b")
+_LOCATOR = re.compile(r"\d+\s*[–-]\s*\d+|\d+\s*\(\d+\)|\bpp?\.\s*\d")
+
+
+def is_reference(unit: str) -> bool:
+    return bool(_YEAR.search(unit) and _LOCATOR.search(unit))
 
 
 def _display(text: str, a: int, b: int, spans: list[tuple[int, int]]) -> tuple[str, list[tuple[int, int, int]]]:
@@ -167,12 +179,14 @@ def sentences(text: str, min_words: int = 4, gate: bool = True) -> list[Sentence
     out: list[Sentence] = []
     for ps, pe in _paragraphs(text):
         first = text[ps:pe].split("\n", 1)[0]
-        if first.lstrip().startswith(("#", "|")):
+        if first.lstrip().startswith(("#", "|")) or is_reference(text[ps:pe]):
             continue
         display, segs = _display(text, ps, pe, spans)
         cursor = 0
         pieces = []
         for m in _SENT_END.finditer(display):
+            if not at_sentence_start(display, m.end()):
+                continue                # a full stop after an abbreviation: "Ann. Math."
             pieces.append((cursor, m.start() + len(m.group(0).rstrip())))
             cursor = m.end()
         pieces.append((cursor, len(display)))

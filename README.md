@@ -23,8 +23,13 @@ Run it after [stylefix](https://github.com/AndrewBroz/stylefix), so the grammar 
 LanguageTool runs twice: once for the mechanical fixes, which are applied,
 and again on the cleaned text for the judgement calls, so overlapping
 faults on one span ("clear.However" needs a space *and* a comma) are both
-fixed. Code spans, fenced code, link targets, URLs, HTML and front matter
-are never touched; link text is prose and is checked.
+fixed. Code spans, fenced code, link targets, URLs, HTML, front matter,
+Pandoc citation keys (`[@key]`), footnote labels (`[^note]`) and emphasised
+text mostly in another language (`*Teor. Veroyatnost. i Primenen.*`) are
+never touched; link text is prose and is checked. The comma tier takes each
+list item on its own, skips bibliographic entries (a year with pages, a
+volume and issue, or `pp.`), and does not end a sentence at an abbreviation
+such as `Ann.`.
 
 ## Capital letters
 

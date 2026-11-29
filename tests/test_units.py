@@ -205,3 +205,15 @@ def test_hygiene_keeps_zwj_inside_emoji_sequences():
     text = "zero\u200dwidth joiner and \u200d alone\n"
     new, _ = apply_edits(text, plan(text)[0])
     assert new == "zerowidth joiner and  alone\n"
+
+
+def test_sentences_take_list_items_apart_and_skip_references():
+    text = ("- We ran the test, then we left the lab\n"
+            "- After lunch we came back and tried again.\n"
+            "- Parzen windows: Parzen, *Ann. Math. Stat.* 33(3):1065–1076, 1962.\n"
+            "- Smith, Proc. Natl. Acad. Sci. 12, pp. 4–9, 2001.\n\n"
+            "See Dr. Smith about the result, and the rest of it.\n")
+    assert [s.text for s in sentences(text, gate=False)] == [
+        "- We ran the test, then we left the lab",
+        "- After lunch we came back and tried again.",
+        "See Dr. Smith about the result, and the rest of it."]

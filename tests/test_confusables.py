@@ -112,3 +112,17 @@ def test_a_model_answer_keeps_the_notes_apostrophe(monkeypatch):
     r = _fix(text, replay_cache=True, skip=frozenset({"capitals", "compounds"}))
     assert r.text == "It’s late, and you’re going to love it.\n"
     assert apply_changes(text, r.changes) == r.text
+
+
+def test_a_curly_apostrophe_is_straightened_in_a_straight_note():
+    from proofix.confusables import in_note_style
+    assert in_note_style("you’re", "'") == "you're"
+    assert in_note_style("you're", "’") == "you’re"
+
+
+def test_foreign_titles_and_citation_keys_are_left_alone(monkeypatch):
+    monkeypatch.setenv("PATH", "/nonexistent")
+    text = ("- VC theory: Vapnik & Chervonenkis, *Teor. Veroyatnost. i Primenen.* 16:2 (1971);\n"
+            "- As shown [@recieve2020; @smith:teh-result].\n")
+    r = _fix(text, replay_cache=True)
+    assert r.text == text
