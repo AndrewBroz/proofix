@@ -277,8 +277,9 @@ def _ask(ep: Endpoint, system: str, batch: list[Sentence]) -> dict[int, dict] | 
 
 # A comma splice joins two clauses with a comma alone. A comma before a conjunction
 # ("chosen, and the choice") joins them properly, so a sentence with no other comma
-# has no splice. The model reports splices in such sentences, often in list items.
-_SPLICE_COMMA = re.compile(r",(?!\s*(?:and|but|or|nor|for|so|yet)\b)")
+# has no splice, and nor does a comma inside a number ("32,000"). The model reports
+# splices in such sentences, often in list items.
+_SPLICE_COMMA = re.compile(r"(?:(?<!\d),|,(?!\d))(?!\s*(?:and|but|or|nor|for|so|yet)\b)")
 
 
 def _could_be_splice(sentence: str, note: str) -> bool:
