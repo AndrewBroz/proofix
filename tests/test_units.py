@@ -225,6 +225,8 @@ def test_sentences_take_list_items_apart_and_skip_references():
     ("Peroxide may come from ozone and surfaces instead.", False),         # no comma at all
     ("We ran the test, it failed.", True),
     ("By the theorem, set theory has a countable model.", True),           # the model's call
+    ("Rodents react to sex, and over 32,000 papers used bad lines.", False),  # a number's comma
+    ("It cost 5, it was cheap.", True),
 ])
 def test_a_splice_note_needs_a_comma_that_could_make_one(sentence, kept):
     from proofix.commas import _could_be_splice
