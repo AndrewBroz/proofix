@@ -47,7 +47,10 @@ RULE = ("These words are often confused: {glosses}. Test each one: put it in the
         "expand any contraction (it's to 'it is' or 'it has', they're to 'they are', you're to "
         "'you are', who's to 'who is'), and read the whole sentence to its end. A contraction is "
         "wrong if the expanded sentence is ungrammatical, as in 'given that it is grading is "
-        "automated', which has two main verbs. Choose the word that makes the sentence "
+        "automated', which has two main verbs. A possessive before an -ing word makes that "
+        "word a noun, which then needs a verb of its own: 'your going home surprised me' is right, "
+        "but in 'and your going to love it' no verb follows, so it is 'you're'. Choose the word "
+        "that makes the sentence "
         "grammatical. KEEP if the word as written already does, or if the sentence quotes it "
         "as an example of a mistake.")
 
