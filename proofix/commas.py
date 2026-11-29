@@ -275,6 +275,18 @@ def _ask(ep: Endpoint, system: str, batch: list[Sentence]) -> dict[int, dict] | 
     return out
 
 
+# A comma splice joins two clauses with a comma alone. A comma before a conjunction
+# ("chosen, and the choice") joins them properly, so a sentence with no other comma
+# has no splice. The model reports splices in such sentences, often in list items.
+_SPLICE_COMMA = re.compile(r",(?!\s*(?:and|but|or|nor|for|so|yet)\b)")
+
+
+def _could_be_splice(sentence: str, note: str) -> bool:
+    """False for a comma-splice note on a sentence with no comma that could make one.
+    Other notes pass."""
+    return "splice" not in note.lower() or bool(_SPLICE_COMMA.search(sentence))
+
+
 def correct_commas(text: str, target: str, ep: Endpoint | None, cache: CommaCache,
                    optional: str = "leave", min_confidence: float = 0.8, batch_size: int = 15,
                    parallel: int = 4, verbose: bool = False, gate: bool = True,
@@ -324,6 +336,9 @@ def correct_commas(text: str, target: str, ep: Endpoint | None, cache: CommaCach
                         cache.data[CommaCache.key(scope, s.text)] = {"text": s.text, "confidence": 1.0, "reason": ""}
                         continue
                     if "note" in a:
+                        if not _could_be_splice(s.text, a["note"]):
+                            results[i] = CommaResult(s, None, 0.0, "", "unchanged")
+                            continue
                         results[i] = CommaResult(s, None, 0.0, a["note"], "note")
                         continue
                     new = a.get("required" if label else "text")
