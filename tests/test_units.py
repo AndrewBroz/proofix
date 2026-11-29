@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+import pytest
 from adjudicate import apply_edits
 
 from proofix.commas import comma_edits, only_commas, sentences
@@ -217,3 +218,15 @@ def test_sentences_take_list_items_apart_and_skip_references():
         "- We ran the test, then we left the lab",
         "- After lunch we came back and tried again.",
         "See Dr. Smith about the result, and the rest of it."]
+
+
+@pytest.mark.parametrize("sentence, kept", [
+    ("Logic is chosen, and the choice changes what is true.", False),     # comma before a conjunction
+    ("Peroxide may come from ozone and surfaces instead.", False),         # no comma at all
+    ("We ran the test, it failed.", True),
+    ("By the theorem, set theory has a countable model.", True),           # the model's call
+])
+def test_a_splice_note_needs_a_comma_that_could_make_one(sentence, kept):
+    from proofix.commas import _could_be_splice
+    assert _could_be_splice(sentence, "comma splice; needs a semicolon or period") is kept
+    assert _could_be_splice(sentence, "incomplete sentence fragment")
