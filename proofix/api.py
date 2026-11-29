@@ -559,7 +559,16 @@ def fix(text: str, options: Options, endpoint: Endpoint | None, cache: Cache,
     # Review lines are fix()'s input lines: each position is mapped back through the
     # edits applied after the text it was found in (pass 1 can remove a line break).
     review = [_named(review_text, m) for m in review]
-    review_items += [ReviewItem(_input_line(stages[:1], m.start), "alert", m.message, m.rule, "proofix")
+    # Offsets into fix()'s input: back through the stages, then through hygiene's
+    # normalisation (CRLF and lone CR to LF, NFC), which no stage records.
+    undecided = [d for d in decisions if d.choice is None]
+    comma_questions = [d for d in comma_decisions if d.choice is None]
+    normalised = (_line_spans(original, stages[0][0])
+                  if (undecided or comma_questions or review) and original != stages[0][0] else [])
+    # An alert's span is the words it flags, such as one misspelt word, so a reader can act on them.
+    review_items += [ReviewItem(_input_line(stages[:1], m.start), "alert", m.message, m.rule, "proofix",
+                                _unshift(normalised, _unstaged(stages[:1], m.start)),
+                                _unshift(normalised, _unstaged(stages[:1], m.end, True), True))
                      for m in review]
 
     def item_stage(item) -> tuple[list, str]:   # pass 2's items are on review_text, pass 3's on after_p2
@@ -568,13 +577,6 @@ def fix(text: str, options: Options, endpoint: Endpoint | None, cache: Cache,
     def item_line(item) -> int:
         before, at = item_stage(item)
         return _input_line(before, _line_start(at, item.line))
-
-    # Offsets into fix()'s input: back through the stages, then through hygiene's
-    # normalisation (CRLF and lone CR to LF, NFC), which no stage records.
-    undecided = [d for d in decisions if d.choice is None]
-    comma_questions = [d for d in comma_decisions if d.choice is None]
-    normalised = (_line_spans(original, stages[0][0])
-                  if (undecided or comma_questions) and original != stages[0][0] else [])
 
     def input_offset(item, pos: int, end: bool = False) -> int:
         return _unshift(normalised, _unstaged(item_stage(item)[0], pos, end), end)

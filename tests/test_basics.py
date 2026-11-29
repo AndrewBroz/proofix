@@ -186,6 +186,14 @@ def test_basics_review_reaches_the_cli_list(monkeypatch):
     assert [(i.kind, i.check) for i in r.review if "repeated word" in i.message] == [("alert", "basics")]
 
 
+def test_an_alert_spans_its_words_in_the_input(monkeypatch):
+    # The comma fix before it shifts the words, and CRLF is normalised: the span is still the input's.
+    monkeypatch.setenv("PATH", "/nonexistent")
+    text = "Intro.\r\nthe budget ,the timeline. I had had enough.\r\n"
+    [i] = [i for i in run(text).review if "repeated word" in i.message]
+    assert text[i.start:i.end] == "had had"
+
+
 # Fix round 1: spacing applies only provably-right cases; the rest are reviewed or left alone.
 
 @pytest.mark.parametrize("text", ["Rename it to .bashrc first\n", "Built on .NET today\n",
