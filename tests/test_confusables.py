@@ -112,3 +112,42 @@ def test_a_model_answer_keeps_the_notes_apostrophe(monkeypatch):
     r = _fix(text, replay_cache=True, skip=frozenset({"capitals", "compounds"}))
     assert r.text == "It’s late, and you’re going to love it.\n"
     assert apply_changes(text, r.changes) == r.text
+
+
+def test_a_curly_apostrophe_is_straightened_in_a_straight_note():
+    from proofix.confusables import in_note_style
+    assert in_note_style("you’re", "'") == "you're"
+    assert in_note_style("you're", "’") == "you’re"
+
+
+def test_foreign_titles_and_citation_keys_are_left_alone(monkeypatch):
+    monkeypatch.setenv("PATH", "/nonexistent")
+    text = ("- VC theory: Vapnik & Chervonenkis, *Teor. Veroyatnost. i Primenen.* 16:2 (1971);\n"
+            "- As shown [@recieve2020; @smith:teh-result].\n")
+    r = _fix(text, replay_cache=True)
+    assert r.text == text
+
+
+def test_languagetools_confusable_item_gets_the_confusables_rule(monkeypatch):
+    # LanguageTool's YOUR rule raises "your going"; its generic rule let the model keep it.
+    import json
+    from proofix.lt import parse_matches
+    text = "He said it works and your going to love it.\n"
+    at = text.index("your")
+    fixture = json.dumps({"matches": [{
+        "offset": at, "length": 4, "message": "Did you mean you're?",
+        "replacements": [{"value": "you're"}], "rule": {"id": "YOUR", "category": {"id": "GRAMMAR"}},
+        "context": {"text": text.strip(), "offset": at, "length": 4}}]})
+    monkeypatch.setenv("PATH", "/nonexistent")
+    monkeypatch.setattr(api, "find_languagetool", lambda: "/replay/languagetool")
+    monkeypatch.setattr(api, "run_languagetool", lambda t, *a, **k: parse_matches(fixture, t))
+    seen = []
+
+    def fake_adjudicate(ep, scope, items, *a, **k):
+        seen.extend(items)
+        return []
+
+    monkeypatch.setattr(api, "adjudicate", fake_adjudicate)
+    _fix(text, replay_cache=True, skip=frozenset({"capitals", "compounds"}))
+    [it] = [i for i in seen if i.word == "your"]
+    assert it.source == "confusables" and "no verb follows" in it.rule

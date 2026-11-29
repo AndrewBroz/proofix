@@ -377,8 +377,16 @@ def fix(text: str, options: Options, endpoint: Endpoint | None, cache: Cache,
         taken = ({(e.line, e.start) for e in edits} | {(i.line, i.start) for i in part.items}
                  | {_line_col(text, m.start) for m in review})
         next_id = max((i.id for i in part.items), default=0) + 1
+        lt_items = {(i.line, i.start): n for n, i in enumerate(part.items)}
         for c in confusables.candidates(text, protected_spans(text), accept):
-            if _line_col(text, c.pos) in taken:
+            at = _line_col(text, c.pos)
+            n = lt_items.get(at)
+            if n is not None and part.items[n].word == c.word:
+                # LanguageTool raised it with a generic rule, which lets the model keep
+                # "your going to love it". The confusables question asks it properly.
+                part.items[n] = confusable_item(text, c, part.items[n].id)
+                continue
+            if at in taken:
                 continue
             part.items.append(confusable_item(text, c, next_id))
             item_rules[next_id] = "CONFUSABLE"
