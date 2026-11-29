@@ -6,7 +6,7 @@ import pytest
 from adjudicate import Cache, apply_changes
 from adjudicate.llm import Endpoint
 from proofix import api
-from proofix.commas import CommaCache
+from proofix.commas import COMMA_REMOVE, COMMA_REMOVE_REQUIRED, CommaCache
 from proofix.lt import parse_matches
 
 TYPOS = (Path(__file__).parent.parent / "examples" / "typos.md").read_text()
@@ -282,7 +282,7 @@ def test_label_mode_offers_removing_the_authors_comma(monkeypatch):
     assert q.kind == "undecided" and q.pass_ == "proofix"
     assert (q.options, q.suggestion, q.confidence) == (("walk",), "walk", 0.9)
     assert GROUPED[q.start:q.end] == "walk,"
-    assert q.reason == "model says so" and q.explain and "KEEP" not in q.explain
+    assert q.reason == "model says so" and q.explain == COMMA_REMOVE
     [system] = [s for s in ep.systems if "comma placement" in s]
     assert "required" in system and "optional" in system
 
@@ -308,6 +308,16 @@ def test_label_mode_never_applies_a_required_removal(monkeypatch):
     assert r.text == text + "\n"
     [q] = comma_questions(r)
     assert (q.options, q.suggestion) == (("committee",), "committee")
+    assert q.explain == COMMA_REMOVE_REQUIRED
+
+
+def test_comma_question_ids_follow_the_other_decisions(monkeypatch):
+    monkeypatch.setenv("PATH", "/nonexistent")
+    text = "I saw saw it. " + GROUPED + "\n"
+    r = labelled(text, Labels({GROUPED: (GROUPED, GROUPED.replace("walk,", "walk"))}))
+    assert {d.item.source for d in r.decisions} == {"repeat", "commas"}
+    ids = [d.item.id for d in r.decisions]
+    assert len(ids) == len(set(ids))
 
 
 def test_answered_comma_question_applies(monkeypatch):
