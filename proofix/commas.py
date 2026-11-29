@@ -54,6 +54,8 @@ ANSWER = {
 # What an offered comma question says to the person answering.
 COMMA_ADD = "A comma here is optional by convention. The sentence reads correctly with or without it."
 COMMA_REMOVE = "The model would remove this comma, which you wrote. It stays unless you remove it."
+COMMA_REMOVE_REQUIRED = ("The grammar doesn't take a comma here, so the model would remove it. "
+                         "It stays unless you remove it.")
 
 _SENT_END = re.compile(r"(?<=[.!?])[\"”’)]*\s+(?=[A-Z“\"(])")
 _MD_LINE = re.compile(r"^(\s*(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|>\s?|\|))")
@@ -344,22 +346,24 @@ def correct_commas(text: str, target: str, ep: Endpoint | None, cache: CommaCach
     return edits, ordered
 
 
-def split_edits(text: str, r: CommaResult) -> tuple[list[Edit], list[Edit]]:
-    """The edits of a result: (applied, offered). Outside label mode every edit is
-    applied. In label mode a required insertion is applied. A required removal of a
-    comma the author wrote is offered, and so is every optional edit."""
+def split_edits(text: str, r: CommaResult) -> tuple[list[Edit], list[Edit], list[Edit]]:
+    """The edits of a result: (applied, required removals, optional edits). Outside label
+    mode every edit is applied. In label mode a required insertion is applied. A required
+    removal of a comma the author wrote is offered, and so is every optional edit."""
     if r.status != "edit" or not r.new_text:
-        return [], []
+        return [], [], []
     required = comma_edits(text, r.sentence, r.new_text)
     if r.preferred is None:
-        return required, []
+        return required, [], []
     optional = [e for e in comma_edits(text, r.sentence, r.preferred) if e not in required]
-    return [e for e in required if not e.original], [e for e in required if e.original] + optional
+    return ([e for e in required if not e.original], [e for e in required if e.original],
+            optional)
 
 
-def offer_item(text: str, e: Edit, item_id: int) -> Item | None:
+def offer_item(text: str, e: Edit, item_id: int, required: bool = False) -> Item | None:
     """The question for an offered comma edit: the word before the comma, with the comma
-    as written, and the edited form as its option. None when no word precedes it."""
+    as written, and the edited form as its option. None when no word precedes it.
+    `required` marks the removal of a comma the grammar doesn't take."""
     s, t = to_offsets(text, e)
     line_start = text.rfind("\n", 0, s) + 1
     lead = re.search(r"\S*$", text[line_start:s]).group(0)
@@ -368,5 +372,6 @@ def offer_item(text: str, e: Edit, item_id: int) -> Item | None:
     start = s - len(lead)
     word, option = text[start:t], lead + e.replacement
     col = start - line_start + 1
+    explain = COMMA_REMOVE_REQUIRED if required else COMMA_REMOVE if e.original else COMMA_ADD
     return Item(item_id, word, (option, "KEEP"), "", sentence_context(text, start, t), e.line, col,
-                col + len(word) - 1, source="commas", explain=COMMA_REMOVE if e.original else COMMA_ADD)
+                col + len(word) - 1, source="commas", explain=explain)

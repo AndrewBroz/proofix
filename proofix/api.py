@@ -495,11 +495,15 @@ def fix(text: str, options: Options, endpoint: Endpoint | None, cache: Cache,
                                                max_sentences=o.max_sentences)
         if label:
             # Each offered edit is a question. A user's answer from the cache applies it
-            # or leaves it; otherwise the model's edit is the suggestion.
+            # or leaves it; otherwise the model's edit is the suggestion. Their ids follow
+            # the earlier decisions' ids, so each id in Result.decisions is unique.
+            first_id = max((d.item.id for d in decisions), default=0) + 1
             offered = []
             for r in comma_results:
-                for e in split_edits(new_text, r)[1]:
-                    if (item := offer_item(new_text, e, len(offered) + 1)) is not None:
+                _, removals, optional = split_edits(new_text, r)
+                for e in removals + optional:
+                    item = offer_item(new_text, e, first_id + len(offered), required=e in removals)
+                    if item is not None:
                         offered.append((r, item))
             answers = adjudicate(None, f"proofix|{o.target}", [item for _, item in offered], cache)
             for (r, item), d in zip(offered, answers):
