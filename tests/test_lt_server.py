@@ -80,19 +80,26 @@ def test_server_stops_on_exit_and_on_error():
     assert not _alive(pid)
 
 
-def _children(pid):
-    import subprocess
-    out = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True).stdout
-    return [int(p) for p in out.split()]
+def _group_alive(pgid):
+    """The server's process group (proofix.watch, the launcher script and its JVM) still
+    has a member, within 5 s."""
+    for _ in range(50):
+        try:
+            os.killpg(pgid, 0)
+        except ProcessLookupError:
+            return False
+        time.sleep(0.1)
+    return True
 
 
-def test_the_server_itself_stops_on_exit():
+def test_the_whole_server_stops_on_exit():
     with LanguageToolServer() as s:
-        server = _children(s.process.pid)       # the server, under proofix.watch
-    assert server and not any(_alive(p) for p in server)
+        pgid = s.process.pid                    # proofix.watch leads the server's group
+    with pytest.raises(ProcessLookupError):     # gone by the time the with block ends
+        os.killpg(pgid, 0)
 
 
-def test_the_server_stops_when_its_owner_is_killed(tmp_path):
+def test_the_server_stops_when_its_owner_is_killed():
     """SIGKILL gives the owner no chance to stop the server: proofix.watch does."""
     import signal
     import subprocess
@@ -102,12 +109,10 @@ def test_the_server_stops_when_its_owner_is_killed(tmp_path):
                                "with LanguageToolServer() as s:\n"
                                "    print(s.process.pid, flush=True); time.sleep(600)"],
         stdout=subprocess.PIPE, text=True)
-    watcher = int(owner.stdout.readline())
-    server = _children(watcher)
-    assert server
+    pgid = int(owner.stdout.readline())
     owner.send_signal(signal.SIGKILL)
     owner.wait()
-    assert not _alive(watcher) and not any(_alive(p) for p in server)
+    assert not _group_alive(pgid)
 
 
 def test_server_start_failure_raises_lterror(monkeypatch):
