@@ -80,6 +80,36 @@ def test_server_stops_on_exit_and_on_error():
     assert not _alive(pid)
 
 
+def _children(pid):
+    import subprocess
+    out = subprocess.run(["pgrep", "-P", str(pid)], capture_output=True, text=True).stdout
+    return [int(p) for p in out.split()]
+
+
+def test_the_server_itself_stops_on_exit():
+    with LanguageToolServer() as s:
+        server = _children(s.process.pid)       # the server, under proofix.watch
+    assert server and not any(_alive(p) for p in server)
+
+
+def test_the_server_stops_when_its_owner_is_killed(tmp_path):
+    """SIGKILL gives the owner no chance to stop the server: proofix.watch does."""
+    import signal
+    import subprocess
+    import sys
+    owner = subprocess.Popen(
+        [sys.executable, "-c", "import sys, time; from proofix.lt import LanguageToolServer\n"
+                               "with LanguageToolServer() as s:\n"
+                               "    print(s.process.pid, flush=True); time.sleep(600)"],
+        stdout=subprocess.PIPE, text=True)
+    watcher = int(owner.stdout.readline())
+    server = _children(watcher)
+    assert server
+    owner.send_signal(signal.SIGKILL)
+    owner.wait()
+    assert not _alive(watcher) and not any(_alive(p) for p in server)
+
+
 def test_server_start_failure_raises_lterror(monkeypatch):
     monkeypatch.setattr(lt, "SERVER_START_TIMEOUT", 0.01)
     with pytest.raises(LTError):

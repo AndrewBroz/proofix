@@ -9,6 +9,7 @@ import shutil
 import signal
 import socket
 import subprocess
+import sys
 import time
 import urllib.error
 import urllib.parse
@@ -46,7 +47,8 @@ SERVER_START_TIMEOUT = 30.0
 
 class LanguageToolServer:
     """A local languagetool-server for one run: bound to localhost (no --public),
-    on a free port, stopped on exit."""
+    on a free port, stopped on exit. `process` is proofix.watch, which runs the server
+    and stops it if this process dies before it can stop the server itself."""
 
     def __enter__(self):
         exe = shutil.which("languagetool-server")
@@ -56,7 +58,8 @@ class LanguageToolServer:
             s.bind(("127.0.0.1", 0))
             port = s.getsockname()[1]
         self.url = f"http://127.0.0.1:{port}"
-        self.process = subprocess.Popen([exe, "--port", str(port)], stdout=subprocess.DEVNULL,
+        self.process = subprocess.Popen([sys.executable, "-m", "proofix.watch", exe, "--port", str(port)],
+                                        stdin=subprocess.PIPE, stdout=subprocess.DEVNULL,
                                         stderr=subprocess.DEVNULL, start_new_session=True)
         try:                # Ctrl-C or anything unexpected while waiting: no JVM is left behind
             deadline = time.monotonic() + SERVER_START_TIMEOUT
@@ -91,6 +94,8 @@ class LanguageToolServer:
 
     def _stop(self):
         p = getattr(self, "process", None)
+        if p and p.stdin:
+            p.stdin.close()
         if p and p.poll() is None:
             self._signal(signal.SIGTERM)
             try:
